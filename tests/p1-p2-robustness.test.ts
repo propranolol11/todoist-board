@@ -359,3 +359,38 @@ test("dragging switches only that view to manual sort and updates its sort label
   assert.equal(board.dataset.sortMode, "Manual");
   assert.equal(label.textContent, "Sort: Manual");
 });
+
+test("a saved drag order no longer overrides Priority or Due date sorting", async () => {
+  const { orderTasksForRender } = await import("../src/sort.ts");
+  // The Today tab from the report: drag order put Weekly Review first.
+  const tasks: TodoistTask[] = [
+    { id: "weekly", content: "☕️ Weekly Review", priority: 3, due: { date: "2026-11-28" } },
+    { id: "l2p", content: "L2P", priority: 4, due: { date: "2026-11-28" } },
+    { id: "apple", content: "[Your Apple Developer Program will renew](https://x)", priority: 1, due: { date: "2026-11-28" } },
+  ];
+  const dragOrder = ["weekly", "l2p", "apple"];
+  const input = tasks.slice();
+
+  assert.deepEqual(orderTasksForRender(input, "Priority", "UTC", dragOrder).map((t) => t.id), ["l2p", "weekly", "apple"]);
+  assert.deepEqual(orderTasksForRender(input, "Due Date", "UTC", dragOrder).map((t) => t.id), ["l2p", "weekly", "apple"]);
+  assert.deepEqual(orderTasksForRender(input, "Manual", "UTC", ["apple", "weekly"]).map((t) => t.id), ["apple", "weekly", "l2p"]);
+  assert.deepEqual(input.map((t) => t.id), ["weekly", "l2p", "apple"], "the caller's array is not reordered");
+});
+
+test("alphabetical sort uses the visible title, so links no longer come first", async () => {
+  const { sortTasksLikeTodoist, sortableTitle } = await import("../src/sort.ts");
+  assert.equal(sortableTitle("[TikTok - Make Your Day](https://tiktok.com/x)"), "tiktok - make your day");
+  assert.equal(sortableTitle("Read [[Projects/Plan|the plan]] **now**"), "read the plan now");
+  const tasks: TodoistTask[] = [
+    { id: "tiktok", content: "[TikTok - Make Your Day](https://tiktok.com/a)" },
+    { id: "tax", content: "Tax relief NHS" },
+    { id: "apple", content: "[Your Apple Developer Program](https://developer.apple.com)" },
+    { id: "buy", content: "Buy Nikki a gift" },
+    { id: "l2p", content: "L2P" },
+    { id: "note", content: "[[Nikki's PDFs|Nikki’s PDFs summary]]" },
+  ];
+  assert.deepEqual(
+    sortTasksLikeTodoist(tasks, "Alphabetical", "UTC").map((t) => t.id),
+    ["buy", "l2p", "note", "tax", "tiktok", "apple"],
+  );
+});

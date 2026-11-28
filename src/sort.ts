@@ -19,6 +19,23 @@ const ORDER_ALPHA: (keyof SortRow)[] = ["alpha", "hasDue", "day", "allDay", "slo
 const HAS_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
 
 /**
+ * The title as it reads on the card, for alphabetical sorting: Markdown links
+ * sort by their text, not by "[" (which would put every link first).
+ */
+export function sortableTitle(content: string | undefined | null): string {
+  return String(content || "")
+    .replace(/^\s*\*\s+/, "") // "* " marks a non-task note
+    .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2") // [[note|alias]] → alias
+    .replace(/\[\[([^\]]*)\]\]/g, "$1") // [[note]] → note
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1") // [text](url) → text
+    .replace(/<https?:\/\/[^>]*>/g, (url) => url.slice(1, -1))
+    .replace(/[*_~`]+/g, "") // emphasis and code markers
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/**
  * When a task is due, in the board's timezone. API v1 puts timed dues in
  * `due.date` ("2026-11-28T09:00:00", or with Z/offset when the task has a fixed
  * timezone); older REST v2 caches use `due.datetime`. Floating times (no
@@ -58,7 +75,7 @@ function toRow(task: TodoistTask, timezone: string): SortRow {
     allDay,
     slot,
     negPr: -(Number(task?.priority) || 0),
-    alpha: String(task?.content || "").toLowerCase(),
+    alpha: sortableTitle(task?.content),
   };
 }
 
@@ -99,6 +116,24 @@ export function sortTasksLikeTodoist(tasks: TodoistTask[], mode: string, timezon
   else if (normalized === "Alphabetical") rows.sort(compareBy(ORDER_ALPHA));
   else rows.sort(compareBy(ORDER_DUE));
   return rows.map((row) => row.t);
+}
+
+/**
+ * The order a list is drawn in. The saved drag order applies only in Manual
+ * mode; other modes ignore it. Never mutates `tasks`.
+ */
+export function orderTasksForRender(
+  tasks: TodoistTask[],
+  mode: string,
+  timezone: string,
+  manualOrder: string[] = [],
+): TodoistTask[] {
+  const list = Array.isArray(tasks) ? tasks : [];
+  const normalized = normalizeSortMode(mode);
+  if (normalized !== "Manual") return sortTasksLikeTodoist(list, normalized, timezone);
+  const position = new Map(manualOrder.map((id, index) => [String(id), index]));
+  return list.slice().sort((a, b) =>
+    (position.get(String(a.id)) ?? Number.MAX_SAFE_INTEGER) - (position.get(String(b.id)) ?? Number.MAX_SAFE_INTEGER));
 }
 
 export function buildRenderInput(args: {
