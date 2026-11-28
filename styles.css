@@ -7821,6 +7821,11 @@ body.theme-dark .sort-btn {
 }
 
 /* ========== Task sheet: compact layout ========== */
+/* Obsidian's own close button and header row, marked from code (any layout). */
+.modal-container.todoist-task-sheet-modal .taskmodal-native-chrome {
+  display: none !important;
+}
+
 /* Obsidian's header row (hidden title + its ×) took a whole line. Our × sits on
    the title line instead; Cancel stays in the footer. */
 .modal-container.todoist-task-sheet-modal .modal > .modal-header,
