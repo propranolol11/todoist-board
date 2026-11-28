@@ -157,6 +157,8 @@ export interface TodoistBoardSettings {
   contextMenuActions?: ContextMenuSettings;
   chinBarActions?: ChinBarSettings;
   addTaskModal?: AddTaskModalSettings;
+  /** Drag-and-drop order per filter. Kept in data.json so it syncs between devices. */
+  manualOrders?: Record<string, string[]>;
 }
 
 export interface TodoistMetadata {
