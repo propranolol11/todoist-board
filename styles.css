@@ -1,6 +1,10 @@
 /* ========== CSS Variables ========== */
-:root {
+/* Plugin styles share Obsidian's document; keep defaults on our own UI roots. */
+:is(.todoist-board, .todoist-board-menu-wrapper, .todoist-board-settings-tab,
+    .todoist-settings-modal, .todoist-edit-task-modal, .todoist-confirm-modal) {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   --pill-bg: #f1f3f5;
   --pill-text: #4b5563;
   --selected-bg: var(--background-secondary, #f6f9ff);
@@ -21,11 +25,6 @@
   --shadow-medium: 0 2px 8px rgba(0, 0, 0, 0.1), 0 4px 12px rgba(0, 0, 0, 0.05);
   --shadow-heavy: 0 4px 16px rgba(0, 0, 0, 0.15);
   --shadow-interactive: 0 1px 2px rgba(0, 0, 0, 0.04), 0 2px 4px rgba(0, 0, 0, 0.08);
-}
-
-html {
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
 }
 
 /* ========== MODULE: Layout & Container ========== */
@@ -94,7 +93,7 @@ html {
   flex-wrap: nowrap;
   touch-action: pan-y;
   transform: translate3d(0, 0, 0);
-  animation: fade-in-up var(--transition-medium) ease-out both;
+  animation: todoist-board-fade-in-up var(--transition-medium) ease-out both;
   /* Added for dropdown/menu support */
   overflow: visible;
   position: relative;
@@ -181,7 +180,7 @@ html {
   border-radius: 9999px;
   pointer-events: none;
   transition: all var(--transition-smooth);
-  animation: indicator-slide var(--transition-spring) ease-out;
+  animation: todoist-board-indicator-slide var(--transition-spring) ease-out;
 }
 
 .filter-btn-clicked {
@@ -917,7 +916,7 @@ input.todoist-checkbox::after {
     color: #fff;
     opacity: 0.9;
     box-shadow: 0 2px 8px rgba(124, 58, 237, 0.25);
-    animation: fade-in-slide var(--transition-medium) ease-out;
+    animation: todoist-board-fade-in-slide var(--transition-medium) ease-out;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -958,7 +957,7 @@ input.todoist-checkbox::after {
 .todoist-board .pill.overdue {
   background: linear-gradient(135deg, #ef4444, #dc2626);
   box-shadow: 0 2px 4px rgba(239, 68, 68, 0.3);
-  animation: pulse-urgent 2s ease-in-out infinite;
+  animation: todoist-board-pulse-urgent 2s ease-in-out infinite;
 }
 
 .todoist-board .pill.soon {
@@ -1063,7 +1062,7 @@ input.todoist-checkbox::after {
   overflow: visible;
   pointer-events: none;
   transform-origin: top left;
-  animation: fade-in-up var(--transition-spring) ease-out both;
+  animation: todoist-board-fade-in-up var(--transition-spring) ease-out both;
 }
 
 .todoist-board .selected-task .task-metadata {
@@ -1208,7 +1207,7 @@ input.todoist-checkbox::after {
     inset 0 1px 0 rgba(255, 255, 255, 0.1);
   font-size: 0.75rem;
   transition: all var(--transition-fast);
-  animation: toolbar-slide-up var(--transition-spring) ease-out;
+  animation: todoist-board-toolbar-slide-up var(--transition-spring) ease-out;
   position: relative;
   width: 60%;
   max-width: 220px;
@@ -1442,7 +1441,7 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   pointer-events: none;
   font-size: 0.9rem;
   font-weight: 500;
-  animation: fade-in var(--transition-medium) ease-out;
+  animation: todoist-board-fade-in var(--transition-medium) ease-out;
 }
 
 /* ========== Enhanced Settings Modal ========== */
@@ -1499,7 +1498,7 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   box-shadow:
     0 0 0 3px rgba(99, 102, 241, 0.1),
     var(--shadow-medium);
-  animation: settings-select var(--transition-spring) ease-out;
+  animation: todoist-board-settings-select var(--transition-spring) ease-out;
 }
 
 .settings-input-row {
@@ -1612,7 +1611,7 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   min-width: 220px;
   min-height: 360px;
   overflow-y: auto;
-  animation: fade-in-scale var(--transition-spring) ease-out;
+  animation: todoist-board-fade-in-scale var(--transition-spring) ease-out;
 }
 
 .task.freeze-transition {
@@ -1622,8 +1621,9 @@ body.theme-dark .task-drag-layer .task-drag-preview {
 
 /* ========== MODULE: Animations ========== */
 /* ========== Enhanced Sync Animation ========== */
+/* Keyframe names are document-wide, even when their selectors are scoped. */
 
-@keyframes toolbar-slide-up {
+@keyframes todoist-board-toolbar-slide-up {
   0% {
     opacity: 0;
     transform: translateX(-50%) translateY(12px) scale(0.95) translate3d(0, 0, 0);
@@ -1635,7 +1635,7 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   }
 }
 
-@keyframes settings-select {
+@keyframes todoist-board-settings-select {
   0% {
     transform: scale(1) translate3d(0, 0, 0);
   }
@@ -1649,7 +1649,7 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   }
 }
 
-@keyframes fade-in {
+@keyframes todoist-board-fade-in {
   0% {
     opacity: 0;
   }
@@ -1659,7 +1659,7 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   }
 }
 
-@keyframes fade-in-up {
+@keyframes todoist-board-fade-in-up {
   from {
     opacity: 0;
     transform: translateY(6px);
@@ -1671,7 +1671,7 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   }
 }
 
-@keyframes fade-in-slide {
+@keyframes todoist-board-fade-in-slide {
   from {
     opacity: 0;
     transform: translateX(-6px);
@@ -1683,7 +1683,7 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   }
 }
 
-@keyframes fade-in-scale {
+@keyframes todoist-board-fade-in-scale {
   from {
     opacity: 0;
     transform: translateX(-50%) scale(0.95) translate3d(0, 0, 0);
@@ -1695,7 +1695,7 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   }
 }
 
-@keyframes indicator-slide {
+@keyframes todoist-board-indicator-slide {
   from {
     opacity: 0;
     transform: translateX(-50%) translateY(-50%) scale(0.8) translate3d(0, 0, 0);
@@ -1707,7 +1707,7 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   }
 }
 
-@keyframes pulse-urgent {
+@keyframes todoist-board-pulse-urgent {
 
   0%,
   100% {
@@ -1721,7 +1721,7 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   }
 }
 
-@keyframes spin {
+@keyframes todoist-board-refresh-spin {
   0% {
     transform: rotate(0deg);
   }
@@ -1731,8 +1731,8 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   }
 }
 
-.fade-in {
-  animation: fade-in-up var(--transition-fast) ease-out both;
+.todoist-board .fade-in {
+  animation: todoist-board-fade-in-up var(--transition-fast) ease-out both;
 }
 
 /* ========== Mobile Responsiveness ========== */
@@ -1857,9 +1857,19 @@ body.theme-dark .task-drag-layer .task-drag-preview {
 /* ========== Accessibility & Motion ========== */
 @media (prefers-reduced-motion: reduce) {
 
-  *,
-  *::before,
-  *::after {
+  /* Never shorten Obsidian's folder expansion transitions or animations. */
+  :is(.todoist-board, .todoist-board-menu-wrapper, .todoist-board-settings-tab,
+      .todoist-settings-modal, .todoist-edit-task-modal, .todoist-confirm-modal),
+  :is(.todoist-board, .todoist-board-menu-wrapper, .todoist-board-settings-tab,
+      .todoist-settings-modal, .todoist-edit-task-modal, .todoist-confirm-modal) *,
+  :is(.todoist-board, .todoist-board-menu-wrapper, .todoist-board-settings-tab,
+      .todoist-settings-modal, .todoist-edit-task-modal, .todoist-confirm-modal)::before,
+  :is(.todoist-board, .todoist-board-menu-wrapper, .todoist-board-settings-tab,
+      .todoist-settings-modal, .todoist-edit-task-modal, .todoist-confirm-modal)::after,
+  :is(.todoist-board, .todoist-board-menu-wrapper, .todoist-board-settings-tab,
+      .todoist-settings-modal, .todoist-edit-task-modal, .todoist-confirm-modal) *::before,
+  :is(.todoist-board, .todoist-board-menu-wrapper, .todoist-board-settings-tab,
+      .todoist-settings-modal, .todoist-edit-task-modal, .todoist-confirm-modal) *::after {
     animation-duration: 0.01ms;
     animation-iteration-count: 1;
     transition-duration: 0.01ms;
@@ -1888,7 +1898,8 @@ body.theme-dark .task-drag-layer .task-drag-preview {
 }
 
 /* ========== MODULE: Dark Theme ========== */
-body.theme-dark {
+body.theme-dark :is(.todoist-board, .todoist-board-menu-wrapper, .todoist-board-settings-tab,
+                   .todoist-settings-modal, .todoist-edit-task-modal, .todoist-confirm-modal) {
   --pill-bg: #374151;
   --pill-text: #d1d5db;
   --meta-text: #9ca3af;
@@ -2238,7 +2249,7 @@ body.theme-dark .non-task-note {
 }
 
 .icon-button.refresh-btn.syncing>svg {
-  animation: spin 1s linear infinite;
+  animation: todoist-board-refresh-spin 1s linear infinite;
   transform-origin: center;
   display: inline-flex;
   align-items: center;
@@ -2704,7 +2715,7 @@ body.theme-dark .todoist-edit-task-modal .taskmodal-wrapper {
   padding: 0.5rem 0;
   min-width: 150px;
   z-index: 2000;
-  animation: fade-in-scale var(--transition-spring) ease-out;
+  animation: todoist-board-fade-in-scale var(--transition-spring) ease-out;
 }
 
 .todoist-board-menu .menu-dropdown-item {
@@ -2784,7 +2795,7 @@ body.theme-dark .add-task-btn {
   pointer-events: none;
 }
 
-@keyframes pulse {
+@keyframes todoist-board-pulse {
   0% {
     transform: scale(1);
     opacity: 0.7;
@@ -3650,18 +3661,6 @@ body.tb-scroll-lock {
   z-index: 1005;
 }
 
-/* Ensure the left sidebar (file explorer) always gets clicks */
-.workspace-split.mod-left-split,
-.workspace-split.mod-left-split * {
-  pointer-events: auto;
-}
-
-/* If you ever use a body-wide drag lock, do NOT disable the explorer */
-.drag-disable .workspace-split.mod-left-split,
-.drag-disable .workspace-split.mod-left-split * {
-  pointer-events: auto;
-}
-
 .tb-dim,
 .dimmed,
 .queue-dim {
@@ -3759,7 +3758,7 @@ body.tb-scroll-lock {
   background-color: orange;
   opacity: 0.8;
   z-index: 10;
-  animation: pulse 1s infinite;
+  animation: todoist-board-pulse 1s infinite;
 }
 
 .sync-indicator.success {
@@ -5421,7 +5420,7 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
 }
 
 .todoist-board button.tb-toolbar-button.refresh-btn.syncing > svg {
-  animation: spin 1s linear infinite;
+  animation: todoist-board-refresh-spin 1s linear infinite;
   transform-origin: center;
 }
 
@@ -5991,7 +5990,7 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
   background-size: 220% 100%;
   border-radius: 6px;
   height: 2rem;
-  animation: taskmodal-skeleton-pulse 1.15s ease-in-out infinite;
+  animation: todoist-board-taskmodal-skeleton-pulse 1.15s ease-in-out infinite;
 }
 
 .todoist-task-sheet-modal .taskmodal-skeleton-title {
@@ -6006,7 +6005,7 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
   height: 3rem;
 }
 
-@keyframes taskmodal-skeleton-pulse {
+@keyframes todoist-board-taskmodal-skeleton-pulse {
   0% {
     background-position: 100% 0;
   }
