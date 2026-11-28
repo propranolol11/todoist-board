@@ -37,7 +37,8 @@ import { buildRenderInput as buildRenderInputCore, normalizeSortMode, orderTasks
 import { startTaskPolling } from "./src/polling";
 import { TodoistBoardView } from "./src/view";
 import { TodoistBoardSettingTab } from "./src/settings-tab";
-import { markTaskHierarchyClasses, populateLabelPillText, syncDirectTaskDomOrder } from "./src/board-renderer";
+import { markTaskHierarchyClasses, populateLabelPillText } from "./src/board-renderer";
+import { GROUP_MODE_LABELS, GROUP_MODES, groupTasks, normalizeGroupMode, type GroupMode, type TaskGroup } from "./src/task-groups";
 import { a11yButton, applyDimClass, clearEl } from "./src/dom";
 import { resolveFilterFromSource, sourceOrDefault } from "./src/filters";
 import { getZone } from "./src/time";
@@ -106,6 +107,14 @@ const SORT_MODE_ICONS: Record<SortMode, string> = {
   Priority: "arrow-up",
   Alphabetical: "list-ordered",
   Manual: "grip-vertical",
+};
+
+const GROUP_MODE_ICONS: Record<GroupMode, string> = {
+  none: "list",
+  date: "calendar-days",
+  project: "folder",
+  label: "tag",
+  priority: "flag",
 };
 
 /** Todoist API priority (4 = P1) → checkbox colour. */
@@ -579,6 +588,7 @@ export default class TodoistBoardPlugin extends Plugin {
     const filterKey = container.getAttribute("data-current-filter") || "";
     const current = this.getSortMode(filterKey);
     const menu = new Menu();
+    menu.addItem((item: MenuItem) => item.setTitle("Sort by").setIsLabel(true));
     for (const mode of SORT_MODES) {
       menu.addItem((item: MenuItem) => item
         .setTitle(SORT_MODE_LABELS[mode])
@@ -586,6 +596,7 @@ export default class TodoistBoardPlugin extends Plugin {
         .setChecked(mode === current)
         .onClick(() => this.applySidebarSortMode(container, filterKey, mode)));
     }
+    this.addGroupByItems(menu, filterKey, () => this.redrawSidebarBoard(container, filterKey));
     const rect = anchor.getBoundingClientRect();
     menu.showAtPosition({ x: rect.left, y: rect.bottom });
   }
@@ -594,11 +605,32 @@ export default class TodoistBoardPlugin extends Plugin {
   private applySidebarSortMode(container: HTMLElement, filterKey: string, mode: SortMode) {
     this.setSortMode(filterKey, mode);
     container.dataset.sortMode = mode;
+    this.redrawSidebarBoard(container, filterKey);
+  }
+
+  private redrawSidebarBoard(container: HTMLElement, filterKey: string) {
     this.renderTodoistBoard(container, `filter: ${filterKey}`, {}, this.settings.apiKey, {
       tasks: this.getViewTasks(filterKey),
       projects: this.projectCache,
       labels: this.labelCache,
     });
+  }
+
+  /** The "Group by" section shared by the sidebar and inline sort menus. */
+  private addGroupByItems(menu: Menu, filterKey: string, redraw: () => void) {
+    const current = this.getGroupMode(filterKey);
+    menu.addSeparator();
+    menu.addItem((item: MenuItem) => item.setTitle("Group by").setIsLabel(true));
+    for (const mode of GROUP_MODES) {
+      menu.addItem((item: MenuItem) => item
+        .setTitle(GROUP_MODE_LABELS[mode])
+        .setIcon(GROUP_MODE_ICONS[mode])
+        .setChecked(mode === current)
+        .onClick(() => {
+          this.setGroupMode(filterKey, mode);
+          redraw();
+        }));
+    }
   }
 
   /**
@@ -1187,7 +1219,6 @@ export default class TodoistBoardPlugin extends Plugin {
               );
 
               if (mode !== "Manual") {
-                syncDirectTaskDomOrder(listWrapper, viewTasks);
                 markTaskHierarchyClasses(listWrapper, viewTasks, this.taskStore);
               }
               populateLabelPillText(listWrapper, viewTasks, this.labelCache);
@@ -1274,6 +1305,7 @@ export default class TodoistBoardPlugin extends Plugin {
                     render();
                   })
                 );
+                this.addGroupByItems(menu, el.getAttribute("data-current-filter") || filterKey, () => render());
                 const menuWithMouse = menu as MenuWithMouseEvent;
                 if (event.instanceOf(MouseEvent) && typeof menuWithMouse.showAtMouseEvent === "function") {
                   menuWithMouse.showAtMouseEvent(event);
@@ -1746,7 +1778,6 @@ export default class TodoistBoardPlugin extends Plugin {
         // Keep DOM order and task decorations in sync with the render input.
         try {
           if (mode !== "Manual") {
-            syncDirectTaskDomOrder(listWrapper, viewTasks);
             markTaskHierarchyClasses(listWrapper, viewTasks, this.taskStore);
           }
           populateLabelPillText(listWrapper, viewTasks, this.labelCache);
@@ -1964,7 +1995,7 @@ export default class TodoistBoardPlugin extends Plugin {
     const currentFilterKey = container.getAttribute("data-current-filter") || "";
     const sortBtn = this.createToolbarButton(
       "arrow-up-down",
-      `Sort tasks (${SORT_MODE_LABELS[this.getSortMode(currentFilterKey)].toLowerCase()})`,
+      `Sort and group tasks (${SORT_MODE_LABELS[this.getSortMode(currentFilterKey)].toLowerCase()})`,
       ["sort-btn"],
     );
     sortBtn.setAttribute("aria-haspopup", "menu");
@@ -2810,9 +2841,14 @@ export default class TodoistBoardPlugin extends Plugin {
     projects: Project[],
     apiKey: string,
     filters: string[],
+    options: { target?: HTMLElement; visible?: Task[] } = {},
   ) {
-    const visibleIds = new Set(taskList.map((task) => getTaskId(task)).filter(Boolean));
-    this.currentChildrenIndex = buildChildrenIndex(taskList, this.taskStore, this.taskCache);
+    // `target` is where rows go (a group section's body when grouped);
+    // `visible` is the whole list, so parents/children across groups resolve.
+    const target = options.target ?? listWrapper;
+    const visible = options.visible ?? taskList;
+    const visibleIds = new Set(visible.map((task) => getTaskId(task)).filter(Boolean));
+    this.currentChildrenIndex = buildChildrenIndex(visible, this.taskStore, this.taskCache);
 
     taskList.forEach((task: Task) => {
       const taskId = getTaskId(task);
@@ -2826,7 +2862,7 @@ export default class TodoistBoardPlugin extends Plugin {
         const row = this.createTaskRow(clonedTask, projectMap, labelMap, labelColorMap, projects, apiKey, listWrapper, filters);
         row.classList.add("non-task-note");
         this.setupTaskDragAndDrop(row, listWrapper, filters);
-        listWrapper.appendChild(row);
+        target.appendChild(row);
         return;
       }
 
@@ -2838,7 +2874,7 @@ export default class TodoistBoardPlugin extends Plugin {
       }
 
       this.setupTaskDragAndDrop(row, listWrapper, filters);
-      listWrapper.appendChild(row);
+      target.appendChild(row);
 
       const subtasks = this.currentChildrenIndex.get(taskId) ?? [];
       this.appendSubtaskRows(
@@ -2853,6 +2889,106 @@ export default class TodoistBoardPlugin extends Plugin {
         filters,
       );
     });
+  }
+
+  private getGroupMode(filterKey: string): GroupMode {
+    this.ensureRefactoredRuntime();
+    return normalizeGroupMode(this.storage.getGroupMode(String(filterKey)));
+  }
+
+  private setGroupMode(filterKey: string, mode: GroupMode) {
+    this.ensureRefactoredRuntime();
+    this.storage.setGroupMode(String(filterKey), mode);
+  }
+
+  /**
+   * Draw the list, in collapsible sections when the filter has a "Group by"
+   * (date, project, label or priority). Tasks keep the chosen sort inside each
+   * section; subtasks stay under their parent wherever it is grouped.
+   */
+  private renderTaskRowsGrouped(
+    listWrapper: HTMLElement,
+    taskList: Task[],
+    filterKey: string,
+    projectMap: Record<string, string>,
+    labelMap: Record<string, string>,
+    labelColorMap: Record<string, string>,
+    projects: Project[],
+    apiKey: string,
+    filters: string[],
+  ) {
+    const mode = this.getGroupMode(filterKey);
+    listWrapper.toggleClass("is-grouped", mode !== "none");
+    listWrapper.dataset.groupMode = mode;
+    if (mode === "none") {
+      this.renderTaskRowsWithSubtasks(listWrapper, taskList, projectMap, labelMap, labelColorMap, projects, apiKey, filters);
+      return;
+    }
+
+    const visibleIds = new Set(taskList.map((task) => getTaskId(task)).filter(Boolean));
+    const topLevel = taskList.filter((task) => {
+      const parentId = getTaskParentId(task);
+      return !(parentId && visibleIds.has(parentId));
+    });
+    const groups = groupTasks(topLevel, mode, {
+      timezone: getZone(this.settings),
+      projects: projects.length ? projects : this.projectCache,
+      labels: this.labelCache,
+    });
+    const collapsed = new Set(this.storage.getCollapsedGroups(filterKey, mode));
+
+    for (const group of groups) {
+      const section = listWrapper.createDiv({ cls: "tb-group" });
+      section.dataset.groupKey = group.key;
+      const isCollapsed = collapsed.has(group.key);
+      section.toggleClass("is-collapsed", isCollapsed);
+
+      const header = section.createDiv({
+        cls: "tb-group-header",
+        attr: { role: "button", tabindex: "0", "aria-expanded": String(!isCollapsed) },
+      });
+      const chevron = header.createSpan({ cls: "tb-group-chevron" });
+      setIcon(chevron, "chevron-down");
+      this.decorateGroupHeader(header, group);
+      header.createSpan({ cls: "tb-group-title", text: group.title });
+      header.createSpan({ cls: "tb-group-count", text: String(group.tasks.length) });
+
+      const body = section.createDiv({ cls: "tb-group-body" });
+      this.renderTaskRowsWithSubtasks(listWrapper, group.tasks, projectMap, labelMap, labelColorMap, projects, apiKey, filters, {
+        target: body,
+        visible: taskList,
+      });
+
+      const toggle = (event: Event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const next = !section.hasClass("is-collapsed");
+        section.toggleClass("is-collapsed", next);
+        header.setAttribute("aria-expanded", String(!next));
+        const keys = new Set(this.storage.getCollapsedGroups(filterKey, mode));
+        if (next) keys.add(group.key);
+        else keys.delete(group.key);
+        this.storage.setCollapsedGroups(filterKey, mode, Array.from(keys));
+      };
+      header.addEventListener("click", toggle);
+      header.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") toggle(event);
+      });
+    }
+  }
+
+  /** A colour dot (project/label) or flag (priority) before the section title. */
+  private decorateGroupHeader(header: HTMLElement, group: TaskGroup) {
+    if (group.kind === "overdue") header.addClass("is-overdue");
+    if (group.kind === "project" || group.kind === "label") {
+      const color = group.kind === "project" ? group.project?.color : group.label?.color;
+      const dot = header.createSpan({ cls: `tb-group-dot tb-group-dot--${group.kind}` });
+      dot.setCssProps({ "--tb-group-color": TODOIST_COLORS[String(color ?? "") as keyof typeof TODOIST_COLORS] || "#9ca3af" });
+    } else if (group.kind === "priority") {
+      const flag = header.createSpan({ cls: "tb-group-flag" });
+      setIcon(flag, "flag");
+      flag.setCssProps({ "--tb-group-color": PRIORITY_COLORS[group.priority ?? 1] || "#808080" });
+    }
   }
 
   private async renderTaskList(
@@ -2892,9 +3028,10 @@ export default class TodoistBoardPlugin extends Plugin {
       // caller's array in place, so a saved drag order overrode Priority/Due date.)
       const taskList: Task[] = orderTasksForRender(tasks, this.sortModeForList(listWrapper, filterKey), getZone(this.settings), savedOrder);
       this.currentRenderOwner = this.renderScopeFor(listWrapper);
-      this.renderTaskRowsWithSubtasks(
+      this.renderTaskRowsGrouped(
         listWrapper,
         taskList,
+        filterKey,
         projectMap,
         labelMap,
         labelColorMap,
@@ -2999,9 +3136,10 @@ export default class TodoistBoardPlugin extends Plugin {
     // If any previous logic filtered tasks based on local date (e.g., new Date(task.due.date)), it is now removed.
 
     this.currentRenderOwner = this.renderScopeFor(listWrapper);
-    this.renderTaskRowsWithSubtasks(
+    this.renderTaskRowsGrouped(
       listWrapper,
       taskList,
+      filterKey,
       projectMap,
       labelMap,
       labelColorMap,
@@ -3801,6 +3939,8 @@ export default class TodoistBoardPlugin extends Plugin {
   private setupTaskDragAndDrop(row: HTMLElement, listWrapper: HTMLElement, filters: string[]) {
     row.onpointerdown = (event: PointerEvent) => {
       if (!isTaskDragStart(event)) return;
+      // Manual order is one list; it can't be expressed across group sections.
+      if (listWrapper.hasClass("is-grouped")) return;
       if ((event.target as HTMLElement)?.closest(".fixed-chin, a, button, input, textarea, select")) return;
       if (row.classList.contains("subtask-row") || row.closest(".subtask-wrapper")) return;
       this.activeTaskDragCancel?.();
@@ -3981,7 +4121,10 @@ export default class TodoistBoardPlugin extends Plugin {
   }
 
   public updateQueueView(active: boolean, listWrapper: HTMLElement): void {
-    const rows = Array.from(listWrapper.children) as HTMLDivElement[];
+    // Rows are direct children, or inside group sections when grouped.
+    const rows = Array.from(listWrapper.querySelectorAll<HTMLDivElement>(
+      ":scope > .task, :scope > .tb-group > .tb-group-body > .task",
+    ));
 
     rows.forEach((r, i) => {
       const titleSpan = r.querySelector(

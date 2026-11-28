@@ -228,6 +228,25 @@ export class TodoistBoardStorage {
     this.saveString(this.key(`sort:${filterKey}`), normalized);
   }
 
+  /** "Group by" per filter, like the sort mode (normalised by the caller). */
+  getGroupMode(filterKey: string): string {
+    return this.loadString(this.key(`group:${filterKey}`), "none") || "none";
+  }
+
+  setGroupMode(filterKey: string, mode: string) {
+    this.saveString(this.key(`group:${filterKey}`), mode);
+  }
+
+  /** Collapsed group sections for a filter and group mode. */
+  getCollapsedGroups(filterKey: string, mode: string): string[] {
+    const value = this.loadValue<unknown>(this.key(`groupCollapsed:${filterKey}:${mode}`), []);
+    return Array.isArray(value) ? value.map(String) : [];
+  }
+
+  setCollapsedGroups(filterKey: string, mode: string, keys: string[]) {
+    this.saveValue(this.key(`groupCollapsed:${filterKey}:${mode}`), keys);
+  }
+
   getInlineCompact(path: string, filterKey: string): boolean {
     const legacyKey = `todoistInlineCompact:${path || "__unknown__"}:${String(filterKey)}`;
     return Boolean(this.loadValue<boolean>(this.key(`inlineCompact:${path || "__unknown__"}:${filterKey}`), readJSON(legacyKey, false)));
