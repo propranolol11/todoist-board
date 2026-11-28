@@ -1,11 +1,14 @@
 import { App, Menu, Modal, Platform, setIcon } from "obsidian";
-import { dateShortcuts, formatChipDate } from "../task-dates";
+import { dateShortcuts, formatChipDate, repeatPresets } from "../task-dates";
+import { buildProjectChoices } from "../project-choices";
+import { ProjectPickerModal } from "./project-picker";
+import { LabelPickerModal } from "./label-picker";
 import { TODOIST_COLORS, TODOIST_COLORS_NUM } from "../constants";
 import { clearEl } from "../dom";
 import { obsidianUrisToWikilinks } from "../obsidian-links";
 import { WikilinkSuggest } from "./wikilink-suggest";
 import { WikilinkHighlight } from "./wikilink-highlight";
-import type { AddTaskModalSettings, Label, Project } from "../types";
+import type { AddTaskModalSettings, Label, Project, TodoistSection } from "../types";
 
 export interface TaskModalFields {
   title?: string;
@@ -15,6 +18,7 @@ export interface TaskModalFields {
   deadline?: string;
   priority?: number;
   projectId?: string;
+  sectionId?: string;
   labels?: string[];
 }
 
@@ -26,6 +30,8 @@ export interface TaskModalSubmitData {
   deadline: string;
   priority: number;
   projectId: string;
+  /** "" when the task is not in a section. */
+  sectionId: string;
   labels: string[];
 }
 
@@ -44,6 +50,8 @@ export interface TaskSheetModalOptions {
   fields: TaskModalFields;
   submitLabel: string;
   projects: Project[];
+  /** Sections across all projects, for the project picker. */
+  sections?: TodoistSection[];
   labels: Label[];
   visibleFields?: Partial<AddTaskModalSettings>;
   onOpenSettings?: () => void;
@@ -114,7 +122,7 @@ export class TaskSheetModal extends Modal {
     const current = preserveInput ? this.readFormData?.() : null;
     const focused = preserveInput ? this.getActiveTextInput() : null;
     const focusedClass = [
-      "taskmodal-title-input", "taskmodal-description-input", "taskmodal-repeats-input", "taskmodal-label-search",
+      "taskmodal-title-input", "taskmodal-description-input", "taskmodal-repeats-input",
     ].find((className) => focused?.classList.contains(className));
     const selection = focused ? [focused.selectionStart, focused.selectionEnd] as const : null;
     const changedFields = current && this.initialFormData
@@ -142,7 +150,6 @@ export class TaskSheetModal extends Modal {
             anchor?.classList.add("is-open");
             anchor?.querySelector(".taskmodal-chip[aria-expanded]")?.setAttribute("aria-expanded", "true");
           }
-          target.closest(".taskmodal-label-anchor")?.classList.add("is-open");
           this.focusTextInput(target);
           if (selection) target.setSelectionRange(selection[0], selection[1]);
         }
@@ -188,8 +195,6 @@ export class TaskSheetModal extends Modal {
 
   private isKeyboardTarget(input: HTMLInputElement | HTMLTextAreaElement | null): input is HTMLInputElement | HTMLTextAreaElement {
     if (!input || !this.contentEl.contains(input) || input.disabled) return false;
-    const labelPopover = input.closest(".taskmodal-label-popover");
-    if (labelPopover && !labelPopover.closest(".taskmodal-label-anchor.is-open")) return false;
     const datePopover = input.closest(".taskmodal-date-popover");
     if (datePopover && !datePopover.classList.contains("is-open")) return false;
     return true;
@@ -211,7 +216,13 @@ export class TaskSheetModal extends Modal {
     }
   }
 
+  /**
+   * Desktop: keep typing focus in the text field after clicking a chip.
+   * Mobile: do nothing. Refocusing there re-opens the on-screen keyboard over
+   * the pickers and menus, which was the root of the mobile jank.
+   */
   private restoreTextFocus(delay = 0) {
+    if (Platform.isMobile) return;
     const input = this.getKeyboardTarget();
     if (!input) return;
     if (delay <= 0) {
@@ -222,6 +233,7 @@ export class TaskSheetModal extends Modal {
   }
 
   private keepKeyboardOnPointerDown(element: HTMLElement) {
+    if (Platform.isMobile) return; // see restoreTextFocus
     if (element.instanceOf(HTMLButtonElement)) {
       element.tabIndex = -1;
     }
@@ -423,12 +435,9 @@ export class TaskSheetModal extends Modal {
     const viewport = ownerWindow.visualViewport;
     const viewportHeightRaw = viewport?.height ?? ownerWindow.innerHeight;
     const viewportTop = viewport?.offsetTop ?? 0;
-    const visualKeyboardOffset = Math.max(0, ownerWindow.innerHeight - viewportHeightRaw - viewportTop);
-    const shouldUseKeyboardFallback = this.isMobileTextEntryFocused(ownerWindow) && visualKeyboardOffset < 80;
-    const fallbackKeyboardOffset = shouldUseKeyboardFallback
-      ? Math.round(ownerWindow.innerHeight * 0.42)
-      : 0;
-    const keyboardOffset = Math.max(visualKeyboardOffset, fallbackKeyboardOffset);
+    // Measured, never guessed: the old fallback reserved 42% of the screen
+    // whenever a text field had focus, even with a hardware keyboard on an iPad.
+    const keyboardOffset = Math.max(0, ownerWindow.innerHeight - viewportHeightRaw - viewportTop);
     const viewportHeight = Math.max(240, ownerWindow.innerHeight - keyboardOffset);
 
     this.containerEl.classList.toggle("is-keyboard-open", keyboardOffset > 0);
@@ -440,31 +449,6 @@ export class TaskSheetModal extends Modal {
     const focused = this.containerEl.ownerDocument.activeElement;
     if (!(focused instanceof HTMLElement) || !this.contentEl.contains(focused)) return;
     focused.scrollIntoView({ block: "center", inline: "nearest" });
-  }
-
-  private isMobileTextEntryFocused(ownerWindow: Window): boolean {
-    const focused = this.containerEl.ownerDocument.activeElement;
-    if (!(focused instanceof HTMLElement) || !this.contentEl.contains(focused)) return false;
-
-    const isEditable = focused.instanceOf(HTMLTextAreaElement)
-      || focused.isContentEditable
-      || (focused.instanceOf(HTMLInputElement) && ![
-        "button",
-        "checkbox",
-        "color",
-        "date",
-        "file",
-        "hidden",
-        "image",
-        "radio",
-        "range",
-        "reset",
-        "submit",
-        "time",
-      ].includes(focused.type));
-    if (!isEditable) return false;
-
-    return ownerWindow.matchMedia("(pointer: coarse), (max-width: 700px)").matches;
   }
 
   private createSkeleton(): HTMLElement {
@@ -513,8 +497,8 @@ export class TaskSheetModal extends Modal {
       return "Priority";
     };
 
-    const labelColor = (label: Label) => {
-      const raw = label.color;
+    const labelColor = (label?: Label) => {
+      const raw = label?.color;
       if (typeof raw === "number") return TODOIST_COLORS_NUM[raw] || "#e44332";
       if (typeof raw === "string") return TODOIST_COLORS[raw] || raw || "#e44332";
       return "#e44332";
@@ -614,17 +598,44 @@ export class TaskSheetModal extends Modal {
         this.restoreTextFocus();
       };
 
+      const openCustomRepeat = () => {
+        this.closeDatePopovers();
+        repeatsAnchor.classList.add("is-open");
+        repeatsPopover.classList.add("is-open");
+        repeatsChip.setAttribute("aria-expanded", "true");
+        this.focusTextInput(repeatsInput);
+      };
+      const setRepeat = (value: string) => {
+        repeatsInput.value = value;
+        repeatsInput.dispatchEvent(new Event("input"));
+        closeRepeatsPopover();
+      };
       this.keepKeyboardOnPointerDown(repeatsChip);
       repeatsChip.onclick = (event) => {
         event.preventDefault();
         event.stopPropagation();
-        const willOpen = !repeatsPopover.classList.contains("is-open");
-        this.closeDatePopovers();
-        repeatsAnchor.classList.toggle("is-open", willOpen);
-        repeatsPopover.classList.toggle("is-open", willOpen);
-        repeatsChip.setAttribute("aria-expanded", String(willOpen));
-        if (willOpen) this.focusTextInput(repeatsInput);
-        else this.restoreTextFocus();
+        if (repeatsPopover.classList.contains("is-open")) {
+          closeRepeatsPopover();
+          return;
+        }
+        if (Platform.isMobile) this.dismissKeyboard();
+        // Common rules in one tap; anything else is typed under "Custom…".
+        const current = repeatsInput.value.trim().toLowerCase();
+        const menu = new Menu();
+        for (const preset of repeatPresets(dueInput.value)) {
+          menu.addItem((item) => item
+            .setTitle(preset.label)
+            .setIcon("repeat")
+            .setChecked(current === preset.value)
+            .onClick(() => setRepeat(preset.value)));
+        }
+        menu.addSeparator();
+        menu.addItem((item) => item.setTitle("Custom…").setIcon("pencil").onClick(openCustomRepeat));
+        if (current) {
+          menu.addItem((item) => item.setTitle("Doesn't repeat").setIcon("x-circle").onClick(() => setRepeat("")));
+        }
+        const rect = repeatsChip.getBoundingClientRect();
+        menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
       };
       this.keepKeyboardOnPointerDown(repeatsClear);
       repeatsClear.onclick = (event) => {
@@ -726,105 +737,35 @@ export class TaskSheetModal extends Modal {
       };
     }
 
-    const labelAnchor = visibleFields.labels
-      ? chipRow.createDiv({ cls: "taskmodal-label-anchor" })
-      : ownerDocument.adoptNode(createDiv());
-    const labelButton = visibleFields.labels
-      ? labelAnchor.createEl("button", { cls: "taskmodal-chip taskmodal-label-chip" })
-      : ownerDocument.adoptNode(createEl("button"));
-    labelButton.type = "button";
+    // Labels: the chip opens a searchable picker (toggle several, create new ones).
+    let selectedLabels = Array.from(new Set(fields.labels ?? []));
     if (visibleFields.labels) {
-      this.keepKeyboardOnPointerDown(labelButton);
-    }
-    let labelButtonText: HTMLElement | null = null;
-    if (visibleFields.labels) {
+      const labelAnchor = chipRow.createDiv({ cls: "taskmodal-label-anchor" });
+      const labelButton = labelAnchor.createEl("button", { cls: "taskmodal-chip taskmodal-label-chip", type: "button" });
+      labelButton.setAttribute("aria-haspopup", "dialog");
       const labelButtonIcon = labelButton.createSpan({ cls: "taskmodal-chip-icon" });
       setIcon(labelButtonIcon, "tag");
-      labelButtonText = labelButton.createSpan({ cls: "taskmodal-chip-text" });
-    }
-
-    const labelPopover = visibleFields.labels
-      ? labelAnchor.createDiv({ cls: "taskmodal-label-popover" })
-      : ownerDocument.adoptNode(createDiv());
-    const labelSearch = visibleFields.labels
-      ? labelPopover.createEl("input", {
-        cls: "taskmodal-label-search",
-        type: "text",
-        placeholder: "Type a label",
-      })
-      : ownerDocument.adoptNode(createEl("input"));
-    const labelList = visibleFields.labels
-      ? labelPopover.createDiv({ cls: "taskmodal-label-list" })
-      : ownerDocument.adoptNode(createDiv());
-    if (visibleFields.labels) {
-      this.rememberTextInput(labelSearch);
-    }
-
-    const syncLabelChip = () => {
-      const checked = Array.from(labelList.querySelectorAll<HTMLInputElement>("input[type='checkbox']:checked"));
-      if (labelButtonText) labelButtonText.textContent = checked.length ? `Labels ${checked.length}` : "Labels";
-      labelButton.classList.toggle("has-value", checked.length > 0);
-    };
-
-    for (const label of Array.isArray(labels) ? labels : []) {
-      const labelCheckbox = labelList.createEl("label", { cls: "taskmodal-label-option" });
-      const checkbox = labelCheckbox.createEl("input", { type: "checkbox" });
-      checkbox.value = label.name;
-      checkbox.checked = Array.isArray(fields.labels) && fields.labels.includes(label.name);
-      labelCheckbox.classList.toggle("is-selected", checkbox.checked);
-      this.keepKeyboardOnPointerDown(labelCheckbox);
-      const labelIcon = labelCheckbox.createSpan({ cls: "taskmodal-label-option-icon" });
-      labelIcon.style.setProperty("--taskmodal-label-color", labelColor(label));
-      setIcon(labelIcon, "tag");
-      labelCheckbox.createSpan({ cls: "taskmodal-label-option-name", text: label.name });
-      const checkIcon = labelCheckbox.createSpan({ cls: "taskmodal-label-option-check" });
-      setIcon(checkIcon, "check");
-      const syncLabelOption = () => {
-        labelCheckbox.classList.toggle("is-selected", checkbox.checked);
-        syncLabelChip();
-        this.restoreTextFocus();
+      const labelButtonText = labelButton.createSpan({ cls: "taskmodal-chip-text" });
+      const syncLabelChip = () => {
+        const shown = selectedLabels.slice(0, 2).join(", ");
+        const more = selectedLabels.length > 2 ? ` +${selectedLabels.length - 2}` : "";
+        labelButtonText.textContent = selectedLabels.length ? `${shown}${more}` : "Labels";
+        labelButton.toggleClass("has-value", selectedLabels.length > 0);
+        labelButton.setAttribute("aria-label", selectedLabels.length ? `Labels: ${selectedLabels.join(", ")}` : "Add labels");
+        labelButton.title = selectedLabels.join(", ");
       };
-      labelCheckbox.onclick = (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        checkbox.checked = !checkbox.checked;
-        syncLabelOption();
-      };
-      checkbox.addEventListener("change", () => {
-        syncLabelOption();
-      });
-    }
-    syncLabelChip();
-
-    if (visibleFields.labels) {
-      const labelFooter = labelPopover.createDiv({ cls: "taskmodal-label-popover-footer" });
-      const labelCancelButton = labelFooter.createEl("button", {
-        cls: "taskmodal-label-cancel",
-        text: "Cancel",
-        type: "button",
-      });
-      this.keepKeyboardOnPointerDown(labelCancelButton);
-      labelCancelButton.onclick = (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        labelAnchor.classList.remove("is-open");
-        this.restoreTextFocus();
-      };
-
+      if (!Platform.isMobile) this.keepKeyboardOnPointerDown(labelButton);
       labelButton.onclick = (event) => {
         event.preventDefault();
         event.stopPropagation();
-        labelAnchor.classList.toggle("is-open");
-        this.restoreTextFocus();
+        this.closeDatePopovers();
+        new LabelPickerModal(this.app, Array.isArray(labels) ? labels : [], selectedLabels, labelColor, (next) => {
+          selectedLabels = next;
+          syncLabelChip();
+          if (!Platform.isMobile) this.restoreTextFocus();
+        }).open();
       };
-      labelPopover.addEventListener("click", (event) => event.stopPropagation());
-      labelSearch.addEventListener("input", () => {
-        const query = labelSearch.value.trim().toLowerCase();
-        labelList.querySelectorAll<HTMLElement>(".taskmodal-label-option").forEach((option) => {
-          const name = option.querySelector<HTMLElement>(".taskmodal-label-option-name")?.textContent || "";
-          option.classList.toggle("tb-hidden", !!query && !name.toLowerCase().includes(query));
-        });
-      });
+      syncLabelChip();
     }
 
     if (this.options.onOpenSettings) {
@@ -847,42 +788,60 @@ export class TaskSheetModal extends Modal {
       if (!(event.target as HTMLElement).closest(".taskmodal-date-anchor")) {
         this.closeDatePopovers();
       }
-      if (!(event.target as HTMLElement).closest(".taskmodal-label-anchor")) {
-        labelAnchor.classList.remove("is-open");
-      }
     });
 
     const footerRow = wrapper.createDiv({ cls: "taskmodal-footer-row" });
-    const projectField = visibleFields.project
-      ? footerRow.createDiv({ cls: "taskmodal-project-field" })
-      : ownerDocument.adoptNode(createDiv());
-    let projectIcon: HTMLElement | null = null;
-    let projectName: HTMLElement | null = null;
-    if (visibleFields.project) {
-      projectIcon = projectField.createSpan({ cls: "taskmodal-footer-icon" });
-      setIcon(projectIcon, "inbox");
-      const projectVisible = projectField.createDiv({ cls: "taskmodal-project-visible" });
-      projectName = projectVisible.createSpan({ cls: "taskmodal-project-name" });
-      const projectChevron = projectVisible.createSpan({ cls: "taskmodal-project-chevron" });
-      setIcon(projectChevron, "chevron-down");
-    }
-    const projectSelect = projectField.createEl("select", { cls: "taskmodal-project-select" });
-    for (const project of Array.isArray(projects) ? projects : []) {
-      const option = projectSelect.createEl("option", {
-        value: String(project.id),
-        text: project.name,
-      });
-      if (fields.projectId && String(project.id) === String(fields.projectId)) {
-        option.selected = true;
-      }
-    }
-    const syncProjectChrome = () => {
-      const selectedName = projectSelect.selectedOptions[0]?.textContent || "";
-      if (projectName) projectName.textContent = selectedName || "Inbox";
-      projectIcon?.classList.toggle("tb-hidden", selectedName.trim().toLowerCase() !== "inbox");
+    // Project (and section): a button opening a searchable picker.
+    const sections = Array.isArray(this.options.sections) ? this.options.sections : [];
+    const projectList = Array.isArray(projects) ? projects : [];
+    let selectedProjectId = String(fields.projectId ?? "");
+    let selectedSectionId = String(fields.sectionId ?? "");
+    const projectColor = (project?: Project) => {
+      const raw = project?.color;
+      if (typeof raw === "number") return TODOIST_COLORS_NUM[raw] || "#808080";
+      if (typeof raw === "string") return TODOIST_COLORS[raw] || "#808080";
+      return "#808080";
     };
-    projectSelect.addEventListener("change", syncProjectChrome);
-    syncProjectChrome();
+    if (visibleFields.project) {
+      const projectField = footerRow.createDiv({ cls: "taskmodal-project-field" });
+      const projectIcon = projectField.createSpan({ cls: "taskmodal-footer-icon" });
+      const projectButton = projectField.createEl("button", {
+        cls: "taskmodal-project-visible taskmodal-project-button",
+        type: "button",
+      });
+      projectButton.setAttribute("aria-haspopup", "dialog");
+      const projectName = projectButton.createSpan({ cls: "taskmodal-project-name" });
+      setIcon(projectButton.createSpan({ cls: "taskmodal-project-chevron" }), "chevron-down");
+      const syncProjectChrome = () => {
+        const project = projectList.find((candidate) => String(candidate.id) === selectedProjectId);
+        const section = sections.find((candidate) => String(candidate.id) === selectedSectionId);
+        const name = project?.name ?? "Inbox";
+        projectName.textContent = section ? `${name} / ${section.name}` : name;
+        projectButton.setAttribute("aria-label", `Project: ${projectName.textContent}`);
+        const inbox = !project || project.isInboxProject === true || project.name.trim().toLowerCase() === "inbox";
+        clearEl(projectIcon);
+        setIcon(projectIcon, inbox ? "inbox" : "hash");
+        projectIcon.setCssProps({ "--taskmodal-project-color": inbox ? "var(--text-muted)" : projectColor(project) });
+      };
+      projectButton.onclick = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeDatePopovers();
+        new ProjectPickerModal(
+          this.app,
+          buildProjectChoices(projectList, sections),
+          { projectId: selectedProjectId, sectionId: selectedSectionId },
+          (choice) => projectColor(choice.project),
+          (choice) => {
+            selectedProjectId = String(choice.project.id);
+            selectedSectionId = String(choice.section?.id ?? "");
+            syncProjectChrome();
+            if (!Platform.isMobile) this.restoreTextFocus();
+          },
+        ).open();
+      };
+      syncProjectChrome();
+    }
 
     const buttonRow = footerRow.createDiv({ cls: "taskmodal-button-row" });
     const cancelButton = buttonRow.createEl("button", { cls: "taskmodal-button-cancel", text: "Cancel" });
@@ -898,12 +857,9 @@ export class TaskSheetModal extends Modal {
       repeats: repeatsInput.value,
       deadline: deadlineInput.value,
       priority: Number(prioritySelect.value) || 1,
-      projectId: projectSelect.value || fields.projectId || "",
-      labels: [
-        ...(fields.labels ?? []).filter((name) => !labels.some((label) => label.name === name)),
-        ...Array.from(labelList.querySelectorAll<HTMLInputElement>("input[type='checkbox']:checked"))
-          .map((input) => input.value),
-      ],
+      projectId: selectedProjectId || fields.projectId || "",
+      sectionId: selectedSectionId,
+      labels: selectedLabels.slice(),
     });
     this.readFormData = readFormData;
     this.initialFormData = readFormData();

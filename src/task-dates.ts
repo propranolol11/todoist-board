@@ -168,3 +168,29 @@ export function formatChipDate(value: string, emptyText: string, now = new Date(
     ? { month: "short", day: "numeric" }
     : { month: "short", day: "numeric", year: "numeric" });
 }
+
+export interface RepeatPreset {
+  label: string;
+  /** A Todoist natural-language rule (English, matching the default due_lang). */
+  value: string;
+}
+
+function ordinal(day: number): string {
+  const suffix = day % 100 >= 11 && day % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][day % 10] ?? "th";
+  return `${day}${suffix}`;
+}
+
+/** Common repeat rules, anchored on the task's date (or today): weekly on its weekday, monthly on its day… */
+export function repeatPresets(baseDate: string, now = new Date()): RepeatPreset[] {
+  const base = parseLocalDate(baseDate) ?? new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const weekday = base.toLocaleDateString("en-US", { weekday: "long" });
+  const month = base.toLocaleDateString("en-US", { month: "short" });
+  const day = base.getDate();
+  return [
+    { label: "Every day", value: "every day" },
+    { label: "Every weekday (Mon–Fri)", value: "every weekday" },
+    { label: `Every week on ${weekday}`, value: `every ${weekday.toLowerCase()}` },
+    { label: `Every month on the ${ordinal(day)}`, value: `every ${ordinal(day)}` },
+    { label: `Every year on ${month} ${day}`, value: `every ${month.toLowerCase()} ${day}` },
+  ];
+}
