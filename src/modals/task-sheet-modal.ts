@@ -81,6 +81,7 @@ export class TaskSheetModal extends Modal {
   onOpen() {
     this.opened = true;
     this.containerEl.classList.add("todoist-edit-task-modal", "todoist-task-sheet-modal");
+    this.hideNativeHeader();
     this.installViewportTracking();
     this.renderForm();
     window.setTimeout(() => {
@@ -105,6 +106,17 @@ export class TaskSheetModal extends Modal {
     this.initialFormData = null;
     this.pendingFormRender = false;
     this.fieldErrors = {};
+  }
+
+  /**
+   * Hide Obsidian's own × and the header row holding it: our × sits on the
+   * title line. Marked from code so it does not depend on how a given Obsidian
+   * version or platform lays out its modal header.
+   */
+  private hideNativeHeader() {
+    this.containerEl.querySelectorAll<HTMLElement>(".modal-close-button, .modal-header").forEach((element) => {
+      if (!this.contentEl.contains(element)) element.addClass("taskmodal-native-chrome");
+    });
   }
 
   setLoading(title = this.options.title) {
