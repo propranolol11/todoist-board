@@ -209,8 +209,17 @@ test("canvas links survive the round trip to Todoist and back", async () => {
     vaultName: "El Control",
     resolveFile: () => "Plans/Roadmap board.canvas",
   });
-  assert.equal(sent, "Plan in [Roadmap board.canvas](obsidian://open?vault=El%20Control&file=Plans%2FRoadmap%20board.canvas)");
+  // Todoist shows "Roadmap board", like a note link shows its name without ".md";
+  // the link itself keeps the extension so it still resolves to the canvas.
+  assert.equal(sent, "Plan in [Roadmap board](obsidian://open?vault=El%20Control&file=Plans%2FRoadmap%20board.canvas)");
   const uri = /\((obsidian:[^)]+)\)/.exec(sent)![1];
   assert.equal(obsidianUriToLinktext(uri, "El Control"), "Plans/Roadmap board.canvas");
+  // Back in the editor it is a plain link again, not an alias.
   assert.equal(obsidianUrisToWikilinks(sent, "El Control", () => "Roadmap board.canvas"), "Plan in [[Roadmap board.canvas]]");
+
+  // A real alias is kept both ways; headings keep their subpath.
+  const aliased = wikilinksToObsidianUris("[[Roadmap board.canvas|the board]]", { resolveFile: () => "Roadmap board.canvas" });
+  assert.equal(aliased, "[the board](obsidian://open?file=Roadmap%20board.canvas)");
+  assert.equal(obsidianUrisToWikilinks(aliased, "V", () => "Roadmap board.canvas"), "[[Roadmap board.canvas|the board]]");
+  assert.equal(wikilinksToObsidianUris("[[Note.md#Plan]]"), "[Note#Plan](obsidian://open?file=Note.md%23Plan)");
 });
