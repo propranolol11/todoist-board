@@ -16,29 +16,38 @@ const ORDER_DUE: (keyof SortRow)[] = ["hasDue", "day", "allDay", "slot", "negPr"
 const ORDER_PRIO: (keyof SortRow)[] = ["negPr", "hasDue", "day", "allDay", "slot", "alpha", "id"];
 const ORDER_ALPHA: (keyof SortRow)[] = ["alpha", "hasDue", "day", "allDay", "slot", "negPr", "id"];
 
-function toRow(task: TodoistTask, timezone: string): SortRow {
+const HAS_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+/**
+ * When a task is due, in the board's timezone. API v1 puts timed dues in
+ * `due.date` ("2026-11-28T09:00:00", or with Z/offset when the task has a fixed
+ * timezone); older REST v2 caches use `due.datetime`. Floating times (no
+ * offset) are wall-clock times, so they are read in the board's timezone.
+ */
+export function dueMoment(task: TodoistTask, timezone: string): { at: DateTime; timed: boolean } | null {
   const due = task?.due;
+  const raw = String(due?.datetime || due?.date || "").trim();
+  if (!raw) return null;
+  const timed = raw.includes("T");
+  const at = timed && HAS_OFFSET.test(raw)
+    ? DateTime.fromISO(raw, { setZone: true }).setZone(timezone)
+    : DateTime.fromISO(raw, { zone: timezone });
+  return at.isValid ? { at, timed } : null;
+}
+
+function toRow(task: TodoistTask, timezone: string): SortRow {
   let hasDue = 1;
   let day = Number.POSITIVE_INFINITY;
   let allDay = 1;
   let slot = Number.POSITIVE_INFINITY;
 
-  if (due?.datetime) {
-    const dt = DateTime.fromISO(due.datetime).setZone(timezone);
-    if (dt.isValid) {
-      hasDue = 0;
-      allDay = 0;
-      day = dt.startOf("day").toMillis();
-      slot = dt.toMillis();
-    }
-  } else if (due?.date) {
-    const dt = DateTime.fromISO(due.date, { zone: timezone });
-    if (dt.isValid) {
-      hasDue = 0;
-      allDay = 1;
-      day = dt.startOf("day").toMillis();
-      slot = dt.endOf("day").toMillis();
-    }
+  // Like Todoist: by day, then timed tasks in time order, then tasks with no time.
+  const moment = dueMoment(task, timezone);
+  if (moment) {
+    hasDue = 0;
+    day = moment.at.startOf("day").toMillis();
+    allDay = moment.timed ? 0 : 1;
+    slot = moment.timed ? moment.at.toMillis() : moment.at.endOf("day").toMillis();
   }
 
   return {
