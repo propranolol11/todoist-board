@@ -44,6 +44,7 @@ import { getZone } from "./src/time";
 import { createTaskContent, getProjectHexColor } from "./src/task-rendering";
 import { buildChildrenIndex, getTaskId, getTaskParentId, TaskHierarchy } from "./src/task-hierarchy";
 import { isTaskDragStart, trackTaskDrag } from "./src/task-drag";
+import { installTwoFingerContextMenu } from "./src/mobile-gestures";
 import type {
 	  GetSectionsResponse,
   Filter,
@@ -1375,6 +1376,21 @@ export default class TodoistBoardPlugin extends Plugin {
       // (Removed polling-based initial render block; handled in TodoistBoardView.onOpen)
 
       this.registerDomEvent(activeDocument, "click", this._globalClickListener);
+      // Mobile: a two-finger tap opens a task's menu; a long press no longer does.
+      if (Platform.isMobile) {
+        installTwoFingerContextMenu({
+          listen: (type, handler, options) => this.registerDomEvent(
+            activeDocument,
+            type as keyof DocumentEventMap,
+            handler as (event: DocumentEventMap[keyof DocumentEventMap]) => void,
+            options,
+          ),
+          findRow: (event) => (event.target as HTMLElement | null)?.closest?.<HTMLElement>(
+            ".todoist-board .task[data-task-id]:not(.non-task-note)",
+          ) ?? null,
+          createMenuEvent: (x, y) => new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y }),
+        });
+      }
       // Mobile can kill a backgrounded app without unloading plugins: write batched cache changes first.
       this.registerDomEvent(activeDocument, "visibilitychange", () => {
         if (activeDocument.visibilityState === "hidden") this.taskStoreController?.flush();
@@ -2987,8 +3003,6 @@ export default class TodoistBoardPlugin extends Plugin {
       event.stopPropagation();
       this.showTaskContextMenu(row, task, apiKey, filters, { x: event.pageX, y: event.pageY });
     });
-    // iOS WebKit never fires contextmenu for a long press; synthesise it there.
-    if (Platform.isIosApp) this.setupLongPressContextMenu(row);
 
     // Replace task-inner with scroll wrapper and fixed chin ---
     const scrollWrapper = activeDocument.adoptNode(createDiv());
@@ -3132,41 +3146,6 @@ export default class TodoistBoardPlugin extends Plugin {
       }
 
       menu.showAtPosition(position);
-  }
-
-  /**
-   * A still press of 550 ms dispatches a real contextmenu event, so the same
-   * menu, drag cancellation and tap suppression run as on desktop and Android.
-   * Moving the finger (scroll or drag) cancels it.
-   */
-  private setupLongPressContextMenu(row: HTMLElement) {
-    let timer: number | undefined;
-    let start: { x: number; y: number } | null = null;
-    const doc = row.ownerDocument;
-    const onMove = (event: PointerEvent) => {
-      // Same 5px threshold that starts a drag, so a drag never also opens the menu.
-      if (start && Math.max(Math.abs(event.clientX - start.x), Math.abs(event.clientY - start.y)) > 5) cancel();
-    };
-    const cancel = () => {
-      if (timer !== undefined) doc.defaultView?.clearTimeout(timer);
-      timer = undefined;
-      start = null;
-      doc.removeEventListener("pointermove", onMove, true);
-    };
-    row.addEventListener("pointerdown", (event: PointerEvent) => {
-      if (event.pointerType !== "touch" || !event.isPrimary) return;
-      if ((event.target as HTMLElement).closest(".fixed-chin, a, button, input, textarea, select")) return;
-      cancel();
-      start = { x: event.clientX, y: event.clientY };
-      const { clientX, clientY, screenX, screenY } = event;
-      doc.addEventListener("pointermove", onMove, true);
-      timer = doc.defaultView?.setTimeout(() => {
-        timer = undefined;
-        cancel();
-        row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY, screenX, screenY }));
-      }, 550);
-    });
-    for (const type of ["pointerup", "pointercancel"]) row.addEventListener(type, cancel);
   }
 
   private setupTaskInteractions(

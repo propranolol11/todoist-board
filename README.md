@@ -81,7 +81,7 @@ Todoist's filter syntax is documented in the Todoist help center.
 
 ## Mobile Notes
 
-Todoist Board avoids desktop-only Electron, Node, and filesystem APIs. Network requests use Obsidian's `requestUrl` API so the plugin can run on desktop and mobile. Mobile layouts are designed for touch use, including task sheets and long-press interactions.
+Todoist Board avoids desktop-only Electron, Node, and filesystem APIs. Network requests use Obsidian's `requestUrl` API so the plugin can run on desktop and mobile. Mobile layouts are designed for touch use, including task sheets and touch drag-and-drop. On mobile, tap a task with two fingers to open its context menu.
 
 ## Troubleshooting
 
