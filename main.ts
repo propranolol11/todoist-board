@@ -2138,6 +2138,7 @@ export default class TodoistBoardPlugin extends Plugin {
         deadline: String(baseTask?.deadline?.date ?? ""),
         priority: Number(baseTask?.priority ?? 1) || 1,
         projectId: String(baseTask?.projectId ?? ""),
+        sectionId: String(baseTask?.sectionId ?? ""),
         // Normalize labels to names; the API expects label NAMES (not ids)
         labels: (() => {
           const raw = baseTask?.labels;
@@ -2154,25 +2155,32 @@ export default class TodoistBoardPlugin extends Plugin {
         fields,
         submitLabel: "Save",
         projects: this.projectCache,
+        sections: this.loadSections(),
         labels: this.labelCache,
         onSubmit: async (data) => {
           const id = String(taskId);
           let saved = false;
 
           try {
-            // 1) Move first if the user picked another project (server truth)
+            // 1) Move first if the user picked another project or section (server truth).
+            //    Todoist moves to a section by section_id, or to a project's top level by project_id.
             const targetProjectId = String(data.projectId || "").trim();
-            if (targetProjectId && targetProjectId !== fields.projectId.trim()) {
-              const moved = await this.taskActions.moveTask(id, targetProjectId);
-              const local = this.taskStore[id] ?? baseTask;
-              if (local) {
+            const targetSectionId = String(data.sectionId || "").trim();
+            const projectChanged = Boolean(targetProjectId) && targetProjectId !== fields.projectId.trim();
+            const sectionChanged = targetSectionId !== fields.sectionId.trim();
+            if (projectChanged || sectionChanged) {
+              const moved = await this.taskActions.moveTaskREST(id, targetSectionId
+                ? { section_id: targetSectionId }
+                : { project_id: targetProjectId || fields.projectId });
+              if (this.taskStore[id] ?? baseTask) {
                 this.taskStoreController.updateTask(id, {
-                  projectId: String(moved?.projectId ?? targetProjectId),
-                  ...(moved ? { parentId: moved.parentId ?? null, sectionId: moved.sectionId ?? null } : {}),
+                  projectId: String(moved?.projectId ?? (targetProjectId || fields.projectId)),
+                  sectionId: moved ? moved.sectionId ?? null : targetSectionId || null,
+                  ...(moved ? { parentId: moved.parentId ?? null } : {}),
                 });
                 this.syncTaskStoreRefs();
               }
-              await this.ensureProjectCached(targetProjectId);
+              if (targetProjectId) await this.ensureProjectCached(targetProjectId);
             }
 
             // 2) Send only the fields the user changed, so edits made elsewhere
@@ -2237,6 +2245,17 @@ export default class TodoistBoardPlugin extends Plugin {
     });
   }
 
+  /** Sections of all projects, from the metadata cache (for the project picker). */
+  private loadSections(): GetSectionsResponse[] {
+    try {
+      this.ensureRefactoredRuntime();
+      const sections = this.storage?.loadMetadata().sections;
+      return Array.isArray(sections) ? sections : [];
+    } catch {
+      return []; // no cache yet: the picker simply shows projects only
+    }
+  }
+
   /** Make sure a project is in the caches (prevents a blank project pill after a move). */
   private async ensureProjectCached(projectId: string) {
     if (!projectId || this.projectMap.has(projectId)) return;
@@ -2283,15 +2302,17 @@ export default class TodoistBoardPlugin extends Plugin {
       fields: buildFields(this.projectCache, this.labelCache),
       submitLabel: "Add task",
       projects: this.projectCache,
+      sections: this.loadSections(),
       labels: this.labelCache,
       submitInBackground: true,
       visibleFields: this.settings.addTaskModal,
       onOpenSettings: () => this.openAddTaskModalPreferences(),
-      onSubmit: async ({ title, description, due, repeats, deadline, priority, projectId, labels }) => {
+      onSubmit: async ({ title, description, due, repeats, deadline, priority, projectId, sectionId, labels }) => {
         const send = (lang?: string) => this.taskActions.addTask({
           content: title,
           description,
           projectId: projectId || inboxId,
+          ...(sectionId ? { sectionId } : {}),
           ...buildAddTaskDue(due, repeats, lang),
           ...(deadline ? { deadlineDate: deadline } : {}),
           priority: Number(priority) || 1,
@@ -2341,6 +2362,7 @@ export default class TodoistBoardPlugin extends Plugin {
 
           modal.setForm({
             projects: this.projectCache,
+            sections: this.loadSections(),
             labels: this.labelCache,
             visibleFields: this.settings.addTaskModal,
             fields: buildFields(this.projectCache, this.labelCache),

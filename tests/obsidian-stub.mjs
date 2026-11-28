@@ -35,6 +35,19 @@ export function __resetRequestUrl() {
 }
 
 export class App {}
+export class SuggestModal {
+  constructor(app) {
+    this.app = app;
+    this.modalEl = { addClass() {} };
+    this.inputEl = Object.assign(new EventTarget(), { value: "" });
+  }
+  setPlaceholder() {}
+  setInstructions() {}
+  open() {}
+  close() { this.onClose?.(); }
+  onClose() {}
+}
+export class FuzzySuggestModal extends SuggestModal {}
 export class Modal {}
 export class Plugin {}
 export class PluginSettingTab {}
