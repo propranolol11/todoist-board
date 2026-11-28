@@ -278,7 +278,8 @@ export class TodoistBoardSettingTab extends PluginSettingTab {
       });
 
     const contextMenuSection = container.createDiv({ cls: "settings-context-preview-section" });
-    this.renderHeading(contextMenuSection, "Context menu", "settings-context-preview-title");
+    this.renderHeading(contextMenuSection, "Context menu", "settings-context-preview-title")
+      .setDesc("Right-click a task on desktop. On mobile, tap a task with two fingers.");
 
     const actions: Array<{ key: keyof ContextMenuSettings; label: string; icon: string }> = [
       { key: "scheduleToday", label: "Today", icon: "calendar" },
