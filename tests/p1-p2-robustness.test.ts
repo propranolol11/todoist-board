@@ -318,3 +318,44 @@ test("due-date sort orders today's tasks by time, untimed ones last (like Todois
   ];
   assert.deepEqual(sortTasksLikeTodoist(days, "Due Date", "Europe/Amsterdam").map((task) => task.id), ["yesterday", "today-9"]);
 });
+
+async function makeBoardPlugin() {
+  const { default: TodoistBoardPlugin } = await import("../main.ts");
+  const { normalizeSettings } = await import("../src/settings.ts");
+  const plugin = new TodoistBoardPlugin() as any;
+  plugin.settings = { ...normalizeSettings({}), apiKey: "" };
+  plugin.app = { vault: { getName: () => "Vault" }, metadataCache: { getFirstLinkpathDest: () => null } };
+  plugin.ensureRefactoredRuntime("");
+  return plugin;
+}
+
+test("each sidebar tab uses its own sort mode, even on a reused board container", async () => {
+  const plugin = await makeBoardPlugin();
+  plugin.setSortMode("p-today", "Manual");
+  plugin.setSortMode("p-week", "Priority");
+  const container = { dataset: {} as Record<string, string> } as unknown as HTMLElement;
+  assert.equal(plugin.buildRenderInput([], container, "p-today").mode, "Manual");
+  assert.equal(plugin.buildRenderInput([], container, "p-week").mode, "Priority");
+  assert.equal(plugin.buildRenderInput([], container, "p-unset").mode, "Due Date");
+  assert.equal(container.dataset.sortMode, "Due Date");
+});
+
+test("dragging switches only that view to manual sort and updates its sort label", async () => {
+  const plugin = await makeBoardPlugin();
+  plugin.setSortMode("p-drag", "Due Date");
+  plugin.setSortMode("p-other", "Due Date");
+  const label = { textContent: "Sort: Due Date" };
+  const board = {
+    dataset: {} as Record<string, string>,
+    getAttribute: (name: string) => (name === "data-current-filter" ? "p-drag" : null),
+    querySelectorAll: () => [label],
+  };
+  const listWrapper = { closest: () => board } as unknown as HTMLElement;
+
+  plugin.switchBoardToManualSort(listWrapper);
+
+  assert.equal(plugin.getSortMode("p-drag"), "Manual");
+  assert.equal(plugin.getSortMode("p-other"), "Due Date");
+  assert.equal(board.dataset.sortMode, "Manual");
+  assert.equal(label.textContent, "Sort: Manual");
+});

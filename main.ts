@@ -48,6 +48,7 @@ import { installTwoFingerContextMenu } from "./src/mobile-gestures";
 import type {
 	  GetSectionsResponse,
   Filter,
+  SortMode,
 	  Label,
 	  Project,
 	  Task,
@@ -92,6 +93,20 @@ type RootWithContainer = { containerEl?: { hasClass?: (className: string) => boo
 
 const TODOIST_BOARD_VIEW_TYPE = CORE_TODOIST_BOARD_VIEW_TYPE;
 
+const SORT_MODES: SortMode[] = ["Due Date", "Priority", "Alphabetical", "Manual"];
+const SORT_MODE_LABELS: Record<SortMode, string> = {
+  "Due Date": "Due date",
+  Priority: "Priority",
+  Alphabetical: "Alphabetical",
+  Manual: "Manual",
+};
+const SORT_MODE_ICONS: Record<SortMode, string> = {
+  "Due Date": "calendar",
+  Priority: "arrow-up",
+  Alphabetical: "list-ordered",
+  Manual: "grip-vertical",
+};
+
 /** Todoist API priority (4 = P1) → checkbox colour. */
 const PRIORITY_COLORS: Record<number, string> = {
   4: "#d1453b", // P1 - red
@@ -129,9 +144,10 @@ export default class TodoistBoardPlugin extends Plugin {
 
   // Centralized helper for sorting and metadata selection used by all views
   private buildRenderInput(base: Task[], container: HTMLElement, filterKey: string) {
-    const stored = this.getSortMode(filterKey);
-    if (!container.dataset.sortMode) container.dataset.sortMode = stored;
-    const mode = container.dataset.sortMode || stored;
+    // Always the mode saved for this filter: the board container is reused when
+    // switching tabs, so a cached dataset value would leak between tabs.
+    const mode = this.getSortMode(filterKey);
+    container.dataset.sortMode = mode;
 
     const projects = (Array.isArray(this.projectCache) && this.projectCache.length)
       ? this.projectCache
@@ -549,6 +565,33 @@ export default class TodoistBoardPlugin extends Plugin {
     const keys = Object.keys(orders);
     for (const key of keys.slice(0, Math.max(0, keys.length - 50))) delete orders[key];
     this.settings.manualOrders = orders;
+  }
+
+  /** Change a sidebar tab's sort and redraw it from the cache (no network). */
+  private applySidebarSortMode(container: HTMLElement, filterKey: string, mode: SortMode) {
+    this.setSortMode(filterKey, mode);
+    container.dataset.sortMode = mode;
+    this.renderTodoistBoard(container, `filter: ${filterKey}`, {}, this.settings.apiKey, {
+      tasks: this.getViewTasks(filterKey),
+      projects: this.projectCache,
+      labels: this.labelCache,
+    });
+  }
+
+  /**
+   * Dragging is a manual order. In any other sort mode the next refresh would
+   * re-sort and undo it, so the board's filter switches to Manual.
+   */
+  private switchBoardToManualSort(listWrapper: HTMLElement) {
+    const board = listWrapper.closest<HTMLElement>(".todoist-board");
+    const filterKey = board?.getAttribute("data-current-filter") || "";
+    if (!board || !filterKey || this.getSortMode(filterKey) === "Manual") return;
+    this.setSortMode(filterKey, "Manual");
+    board.dataset.sortMode = "Manual";
+    board.querySelectorAll(".tb-toolbar-sort .tb-toolbar-button-label").forEach((label) => {
+      label.textContent = "Sort: Manual";
+    });
+    new Notice("Sort set to manual so your order is kept. You can change it from the menu.");
   }
 
   private hasMoreTasks(filterKey: string): boolean {
@@ -1627,7 +1670,7 @@ export default class TodoistBoardPlugin extends Plugin {
       }
 
       try {
-        if (!container.dataset.sortMode) container.dataset.sortMode = this.getSortMode(currentFilter);
+        container.dataset.sortMode = this.getSortMode(currentFilter);
         this.setupContainer(container);
         if (container.classList.contains("plugin-view")) {
           container.classList.toggle("compact-mode", this.compactMode);
@@ -1668,9 +1711,7 @@ export default class TodoistBoardPlugin extends Plugin {
 
         // --- sort for plugin view and render via centralized helper ---
         const filterKey = currentFilter;
-        if (!container.dataset.sortMode) {
-          container.dataset.sortMode = this.getSortMode(filterKey);
-        }
+        container.dataset.sortMode = this.getSortMode(filterKey);
         const baseForView = Array.isArray(tasks) ? tasks.slice() : [];
         const { mode, viewTasks, projects: projectsForRender, labels: labelsForRender } = this.buildRenderInput(baseForView, container, filterKey);
 
@@ -2429,8 +2470,34 @@ export default class TodoistBoardPlugin extends Plugin {
     // Use append() instead of textContent to avoid overwriting icon
     syncOption.append("Manual sync");
 
+    // Sort option: the sidebar had no way to change how a tab is sorted.
+    const sortOption = activeDocument.adoptNode(createDiv());
+    sortOption.className = "menu-dropdown-item";
+    const sortIcon = activeDocument.adoptNode(createSpan());
+    setIcon(sortIcon, "arrow-up-down");
+    sortIcon.addClass("toolbar-icon");
+    sortOption.appendChild(sortIcon);
+    const currentSortFilter = container.getAttribute("data-current-filter") || "";
+    sortOption.append(`Sort: ${SORT_MODE_LABELS[this.getSortMode(currentSortFilter)]}`);
+    sortOption.onclick = () => {
+      closeMenu();
+      const filterKey = container.getAttribute("data-current-filter") || "";
+      const current = this.getSortMode(filterKey);
+      const menu = new Menu();
+      for (const mode of SORT_MODES) {
+        menu.addItem((item: MenuItem) => item
+          .setTitle(SORT_MODE_LABELS[mode])
+          .setIcon(SORT_MODE_ICONS[mode])
+          .setChecked(mode === current)
+          .onClick(() => this.applySidebarSortMode(container, filterKey, mode)));
+      }
+      const rect = menuBtn.getBoundingClientRect();
+      menu.showAtPosition({ x: rect.left, y: rect.bottom });
+    };
+
     menuDropdown.appendChild(settingsOption);
     menuDropdown.appendChild(syncOption);
+    menuDropdown.appendChild(sortOption);
 
     const divider = activeDocument.adoptNode(createDiv());
     divider.className = "menu-divider";
@@ -3800,6 +3867,7 @@ export default class TodoistBoardPlugin extends Plugin {
           if (order.join("\n") === originalOrder.join("\n")) return;
           this.ensureRefactoredRuntime(this.settings.apiKey);
           this.setManualOrder(filters.join(","), order);
+          this.switchBoardToManualSort(listWrapper);
           void this.savePluginData();
         },
       }, listWrapper);
