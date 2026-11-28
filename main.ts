@@ -204,6 +204,17 @@ export default class TodoistBoardPlugin extends Plugin {
   private globalEventListenersRegistered = false;
   private activeTaskDragCancel: (() => void) | null = null;
   private lastTodoistErrorNotice = { key: "", at: 0 };
+  /** One body-level menu per board; disposed before that board's toolbar re-renders. */
+  private toolbarMenus = new Map<HTMLElement, () => void>();
+
+  private disposeToolbarMenus(container?: HTMLElement) {
+    for (const [owner, dispose] of Array.from(this.toolbarMenus)) {
+      if (owner === container || !owner.isConnected || container === undefined) {
+        dispose();
+        this.toolbarMenus.delete(owner);
+      }
+    }
+  }
 
   private ensureRefactoredRuntime(apiKey: string = this.settings?.apiKey || "") {
     if (!this.storage) this.storage = new TodoistBoardStorage(this.app);
@@ -287,12 +298,6 @@ export default class TodoistBoardPlugin extends Plugin {
     this.refreshAllInlineBoards();
   }
 
-  private clearTasksForFilter(filterKey: string) {
-    this.ensureRefactoredRuntime();
-    this.taskStoreController.clearFilter(String(filterKey));
-    this.syncTaskStoreRefs();
-  }
-
   public getViewTasks(filterKey: string): Task[] {
     this.ensureRefactoredRuntime();
     return this.taskStoreController.getViewTasks(String(filterKey));
@@ -307,6 +312,11 @@ export default class TodoistBoardPlugin extends Plugin {
   ): Promise<TodoistTaskFetchResult> {
     const filterKey = args || "today";
     this.ensureRefactoredRuntime(apiKey);
+    if (!String(apiKey || "").trim()) {
+      // No token yet: never hit the API (it can only 401). Callers keep their cache.
+      const cached = this.getViewTasks(filterKey);
+      return { results: cached, nextCursor: null, hasMore: false, source: cached.length ? "cache" : "empty" };
+    }
     try {
       const result = await this.todoistService.fetchFilteredTasks(filterKey, {
         cursor: options.cursor,
@@ -321,13 +331,15 @@ export default class TodoistBoardPlugin extends Plugin {
       };
     } catch (error) {
       if (!isTodoistRequestError(error)) throw error;
-      this.filterNextCursor[filterKey] = null;
       this.showTodoistRequestNotice(error.status, filterKey);
+      // Keep showing what we already have. A non-"remote" source tells callers
+      // not to overwrite the cache with this response.
+      const cached = this.getViewTasks(filterKey);
       return {
-        results: [],
-        nextCursor: null,
-        hasMore: false,
-        source: "empty",
+        results: cached,
+        nextCursor: this.filterNextCursor[filterKey] ?? null,
+        hasMore: Boolean(this.filterNextCursor[filterKey]),
+        source: cached.length ? "cache" : "empty",
         error,
       };
     }
@@ -347,7 +359,11 @@ export default class TodoistBoardPlugin extends Plugin {
           ? "Todoist denied access to this resource."
           : status === 404
             ? "Todoist could not find the requested resource."
-            : "Todoist returned an API error.";
+            : status === 429
+              ? "Too many requests. Showing cached tasks; try again in a few minutes."
+              : status >= 500
+                ? "Todoist is having trouble. Showing cached tasks."
+                : "Todoist returned an API error.";
     new Notice(`Todoist sync failed for "${filterKey}" (${status}). ${detail}`);
   }
 
@@ -357,6 +373,7 @@ export default class TodoistBoardPlugin extends Plugin {
     labels: Label[];
   }> {
     this.ensureRefactoredRuntime(apiKey);
+    if (!String(apiKey || "").trim()) return this.storage.loadMetadata();
     const metadata = await this.todoistService.fetchMetadata();
     if (metadata.projects.length || metadata.labels.length || metadata.sections.length) {
       this.storage.saveMetadata(metadata);
@@ -507,6 +524,7 @@ export default class TodoistBoardPlugin extends Plugin {
       button.textContent = "Loading...";
       try {
         const response = await this.fetchFilteredTasksFromREST(apiKey, key, { cursor: nextCursor });
+        if (response.source !== "remote") throw response.error ?? new Error("Todoist unavailable");
         const incoming = Array.isArray(response.results) ? response.results : [];
         const combined = this.mergeTaskLists(this.getViewTasks(key), incoming);
         this.upsertTasks(key, combined, { silentSidebar: true });
@@ -560,7 +578,8 @@ export default class TodoistBoardPlugin extends Plugin {
         if (localTasks.length && now - timestamp < cacheTTL) {
           // Fully await fetchFilteredTasksFromREST and handle changes synchronously
           const tasksResponse = await this.fetchFilteredTasksFromREST(this.settings.apiKey, key);
-          const tasks = tasksResponse && tasksResponse.results ? tasksResponse.results : tasksResponse;
+          if (tasksResponse.source !== "remote") return;
+          const tasks = tasksResponse.results;
           let oldTasks = this.getViewTasks(key);
           if (!Array.isArray(oldTasks)) oldTasks = [];
           const oldIds = new Set(oldTasks.map((t) => t.id));
@@ -583,7 +602,8 @@ export default class TodoistBoardPlugin extends Plugin {
           }
         } else {
           const tasksResponse = await this.fetchFilteredTasksFromREST(this.settings.apiKey, key);
-          const tasks = tasksResponse && tasksResponse.results ? tasksResponse.results : tasksResponse;
+          if (tasksResponse.source !== "remote") return;
+          const tasks = tasksResponse.results;
           this.upsertTasks(key, Array.isArray(tasks) ? tasks : []);
         }
       } catch {
@@ -710,14 +730,9 @@ export default class TodoistBoardPlugin extends Plugin {
         this.labelCache = cachedMetadata.labels;
         this.labelCacheTimestamp = this.storage.getMetadataTimestamp();
       }
-      // OAuth2 authentication setup removed.
-      if (!initialToken) {
-        // console.warn("[Todoist Board] No Todoist API token found. Set one in the plugin settings.");
-        // Still register the settings tab so the user can open settings even when not authenticated
-        this.settingsTab = new TodoistBoardSettingTab(this.app, this);
-        this.addSettingTab(this.settingsTab);
-        return;
-      }
+      // Finish setup even without a token: code blocks and polling must already
+      // be registered when the user pastes one in, or nothing works until a restart.
+      // Network calls are skipped while the token is empty.
       this.settingsTab = new TodoistBoardSettingTab(this.app, this);
       this.addSettingTab(this.settingsTab);
 
@@ -763,7 +778,7 @@ export default class TodoistBoardPlugin extends Plugin {
         if (boardEl && currentFilter) {
           const resp = await this.fetchFilteredTasksFromREST(this.settings.apiKey, currentFilter);
           const tasks = resp?.results ?? [];
-          this.upsertTasks(currentFilter, tasks, { silentSidebar: true });
+          if (resp.source === "remote") this.upsertTasks(currentFilter, tasks, { silentSidebar: true });
           this.renderTodoistBoard(boardEl, `filter: ${currentFilter}`, {}, this.settings.apiKey, {
             tasks,
             projects: this.projectCache,
@@ -779,11 +794,16 @@ export default class TodoistBoardPlugin extends Plugin {
       this.loadingOverlay.appendChild(spinner);
       this.registerDomEvent(this.loadingOverlay, "click", (e) => e.stopPropagation());
 
-      this.registerMarkdownCodeBlockProcessor(
-        "todoist-board",
-        (source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) => {
+      const processTodoistBlock = (source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) => {
           // Add classes for code block container
           el.classList.add("block-language-todoist-board", "todoist-board", "todoist-inline-board");
+          if (!this.settings.apiKey) {
+            clearEl(el);
+            el.createDiv({ cls: "empty-filter", text: this.missingTokenMessage() });
+            // Saving a token refreshes inline boards; render for real then.
+            el.addEventListener("todoist-inline-refresh", () => processTodoistBlock(source, el, ctx), { once: true });
+            return;
+          }
           const sourcePath = ctx.sourcePath || "reading-mode-placeholder";
           const parsedFilter = resolveFilterFromSource(source || "", el.getAttribute("data-current-filter"), this.settings);
           const filterKey = parsedFilter;
@@ -995,11 +1015,10 @@ export default class TodoistBoardPlugin extends Plugin {
                 return;
               }
 
-              // Online: refresh from server
-              this.clearTasksForFilter(currentFilter);
+              // Online: refresh from server. Replace the cache only once Todoist
+              // has answered, so a failed sync never empties the board.
               const resp = await this.fetchFilteredTasksFromREST(this.settings.apiKey, currentFilter);
-              const tasks = resp?.results ?? [];
-              this.upsertTasks(currentFilter, tasks);
+              if (resp.source === "remote") this.upsertTasks(currentFilter, resp.results ?? []);
               render();
             };
             toolbar.appendChild(syncButton);
@@ -1086,7 +1105,7 @@ export default class TodoistBoardPlugin extends Plugin {
               .then((resp) => {
                 const tasks = resp?.results ?? [];
                 this.dbg("🛰️ Live fetch results for", filterKey, ":", tasks);
-                if (Array.isArray(tasks)) {
+                if (resp?.source === "remote" && Array.isArray(tasks)) {
                   this.upsertTasks(filterKey, tasks);
                   if (el.isConnected) {
                     // Always use renderWithSortToolbar for inline boards (block-language-todoist-board or todoist-inline-board)
@@ -1111,12 +1130,12 @@ export default class TodoistBoardPlugin extends Plugin {
                   }
                 }
               })
-              .catch((e) => {
-                // console.warn("Fetch failed, using cached data only", e);
+              .catch(() => {
+                // Fetch failed; the cached render above stays in place.
               });
           }
-        }
-      );
+        };
+      this.registerMarkdownCodeBlockProcessor("todoist-board", processTodoistBlock);
 
       // Skip preloadFilters and initial metadata fetch
 
@@ -1183,6 +1202,24 @@ export default class TodoistBoardPlugin extends Plugin {
     }, 50);
   }
 
+  private missingTokenMessage(): string {
+    return "Add your Todoist API token in Settings → Todoist Board to see your tasks.";
+  }
+
+  /** Called by the settings tab after a new token is validated and saved. */
+  async onApiTokenSaved(): Promise<void> {
+    this.ensureRefactoredRuntime(this.settings.apiKey);
+    this._ready = false;
+    const metadata = await this.fetchMetadataFromSync(this.settings.apiKey);
+    this.projectCache = metadata.projects || [];
+    this.labelCache = metadata.labels || [];
+    this.projectCacheTimestamp = Date.now();
+    this.labelCacheTimestamp = Date.now();
+    await this.preloadFilters();
+    this.rerenderTasks();
+    this.refreshAllInlineBoards();
+  }
+
   // ======================= 🧹 Persistence & Cleanup =======================
   async savePluginData() {
     await this.saveStoredSettings();
@@ -1201,6 +1238,7 @@ export default class TodoistBoardPlugin extends Plugin {
     activeDocument.body.classList.remove("drag-disable", "tb-scroll-lock", "tb-has-selected-task");
 
     // Clear dropdowns
+    this.disposeToolbarMenus();
     const allDropdowns = activeDocument.querySelectorAll(".menu-dropdown-wrapper");
     allDropdowns.forEach(dropdown => dropdown.remove());
 
@@ -1998,7 +2036,8 @@ export default class TodoistBoardPlugin extends Plugin {
     // Immediately call the manual sync logic (force refresh)
     // --- Use parser for string filters, with timezone support ---
     const tasksResponse = await this.fetchFilteredTasksFromREST(apiKey, confirmedFilter);
-    const tasks = tasksResponse && tasksResponse.results ? tasksResponse.results : tasksResponse;
+    const isRemote = tasksResponse.source === "remote";
+    const tasks = tasksResponse.results;
     // --- Guarded block: check for stale render or filter switch ---
     if (
       this.currentRenderToken !== renderToken ||
@@ -2008,8 +2047,8 @@ export default class TodoistBoardPlugin extends Plugin {
     }
 
     const freshTasks = Array.isArray(tasks) ? tasks : [];
-    this.upsertTasks(confirmedFilter, freshTasks, { silentSidebar: true });
-    this.updateFilterBadge(container, confirmedFilter, Array.isArray(tasks) ? tasks.length : 0, Boolean(tasksResponse?.nextCursor));
+    if (isRemote) this.upsertTasks(confirmedFilter, freshTasks, { silentSidebar: true });
+    this.updateFilterBadge(container, confirmedFilter, freshTasks.length, Boolean(tasksResponse?.nextCursor));
 
     this.renderTodoistBoard(container, `filter: ${confirmedFilter}`, ctx, apiKey, {
       tasks: freshTasks.length > 0 ? freshTasks : this.getViewTasks(confirmedFilter),
@@ -2053,6 +2092,9 @@ export default class TodoistBoardPlugin extends Plugin {
   }
 
   private createSettingsRefreshButtons(container: HTMLElement, source: string, ctx: RenderContext, apiKey: string) {
+    // The dropdown lives on <body> to escape clipping, so it outlives the board's
+    // DOM. Drop the previous one for this board (and any for closed boards).
+    this.disposeToolbarMenus(container);
     // Create a hamburger menu button
     const menuBtn = this.createToolbarButton("menu", "Menu");
     menuBtn.setAttribute("aria-haspopup", "menu");
@@ -2093,14 +2135,13 @@ export default class TodoistBoardPlugin extends Plugin {
       closeMenu();
       // Manual Sync: Clear cache for the current filter, clear list view, trigger fresh render from API
       const currentFilter = container.getAttribute("data-current-filter") || "";
-      // Remove cached tasks and timestamp for current filter
-      this.clearTasksForFilter(currentFilter);
+      // Keep the cache until Todoist answers; a failed sync must not empty the board.
       // Find the list wrapper inside the container
       const listWrapper = container.querySelector(".list-wrapper") as HTMLElement;
       if (listWrapper) {
-        clearEl(listWrapper);
         const tasksResponse = await this.fetchFilteredTasksFromREST(this.settings.apiKey, currentFilter);
-        const tasks = tasksResponse && tasksResponse.results ? tasksResponse.results : tasksResponse;
+        const isRemote = tasksResponse.source === "remote";
+        const tasks = tasksResponse.results;
         // --- Fetch and update project/label metadata as part of manual sync ---
         const metadata = await this.fetchMetadataFromSync(this.settings.apiKey);
         this.projectCache = metadata.projects;
@@ -2109,7 +2150,8 @@ export default class TodoistBoardPlugin extends Plugin {
         this.labelCacheTimestamp = Date.now();
         // ---
         const freshTasks = Array.isArray(tasks) ? tasks : [];
-        this.upsertTasks(currentFilter, freshTasks, { silentSidebar: true });
+        if (isRemote) this.upsertTasks(currentFilter, freshTasks, { silentSidebar: true });
+        clearEl(listWrapper);
         const badge = activeDocument.querySelector(`.filter-row[data-filter="${currentFilter}"] .filter-badge-count`);
         if (badge) {
           badge.textContent = this.formatFilterCount(
@@ -2241,15 +2283,19 @@ export default class TodoistBoardPlugin extends Plugin {
     };
 
     // Hide dropdown on outside click
-    // This event listener is global and should be cleaned up if needed
-    // (Consider registering and removing if you want to be extra clean)
-    this.registerDomEvent(activeDocument, "click", (e: MouseEvent) => {
+    const ownerDocument = menuDropdownWrapper.ownerDocument;
+    const onOutsideClick = (e: MouseEvent) => {
       const t = e.target as HTMLElement;
       // Ignore clicks in the file explorer area
       if (t && t.closest(".workspace-split.mod-left-split")) return;
       if (!menuDropdown.classList.contains("hidden")) {
         closeMenu();
       }
+    };
+    ownerDocument.addEventListener("click", onOutsideClick);
+    this.toolbarMenus.set(container, () => {
+      ownerDocument.removeEventListener("click", onOutsideClick);
+      menuDropdownWrapper.remove();
     });
 
     // Prevent click inside dropdown from closing it
@@ -2585,7 +2631,7 @@ export default class TodoistBoardPlugin extends Plugin {
 	      if (taskList.length === 0) {
 	        const quoteDiv = activeDocument.adoptNode(createDiv());
 	        quoteDiv.className = "empty-filter";
-	        quoteDiv.textContent = "No tasks found for this filter.";
+	        quoteDiv.textContent = this.settings.apiKey ? "No tasks found for this filter." : this.missingTokenMessage();
 	        listWrapper.appendChild(quoteDiv);
 	      }
 	      this.appendLoadMoreButton(listWrapper, filters[0], apiKey);
@@ -2636,7 +2682,9 @@ export default class TodoistBoardPlugin extends Plugin {
         tasksResponse = await this.fetchFilteredTasksFromREST(apiKey, "today");
       }
       tasks = tasksResponse.results ?? [];
-      this.upsertTasks(filter, Array.isArray(tasks) ? tasks : [], { silentSidebar: true });
+      if (tasksResponse.source === "remote") {
+        this.upsertTasks(filter, Array.isArray(tasks) ? tasks : [], { silentSidebar: true });
+      }
     }
 
     const projectMap: Record<string, string> = Array.isArray(projects)
@@ -2690,7 +2738,7 @@ export default class TodoistBoardPlugin extends Plugin {
 	    if (taskList.length === 0) {
 	      const quoteDiv = activeDocument.adoptNode(createDiv());
 	      quoteDiv.className = "empty-filter";
-	      quoteDiv.textContent = "No tasks found for this filter.";
+	      quoteDiv.textContent = this.settings.apiKey ? "No tasks found for this filter." : this.missingTokenMessage();
 	      listWrapper.appendChild(quoteDiv);
 	    }
 	    this.appendLoadMoreButton(listWrapper, filter, apiKey);

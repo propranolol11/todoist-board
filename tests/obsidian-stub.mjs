@@ -11,8 +11,16 @@ export function __setRequireApiVersion(available) {
   requiredApiVersionAvailable = available;
 }
 
+// Mirror Obsidian: requestUrl rejects on 400+ unless the caller passes throw: false.
 export async function requestUrl(...args) {
-  return requestUrlImpl(...args);
+  const response = await requestUrlImpl(...args);
+  const status = Number(response?.status ?? 200);
+  if (args[0]?.throw !== false && status >= 400) {
+    const error = new Error(`Request failed, status ${status}`);
+    error.status = status;
+    throw error;
+  }
+  return response;
 }
 
 export function __setRequestUrl(fn) {

@@ -5,6 +5,13 @@ export interface UpsertOptions {
   preferExisting?: boolean;
 }
 
+/**
+ * A filter cache this much older than the most recently refreshed one is no
+ * longer in use (e.g. its code block was deleted) and is dropped. Measured
+ * against the newest refresh, not the clock, so a long offline gap keeps the cache.
+ */
+export const STALE_FILTER_MS = 30 * 24 * 60 * 60 * 1000;
+
 export class TaskStore {
   private snapshot: TaskStoreSnapshot = {
     tasksById: {},
@@ -20,6 +27,42 @@ export class TaskStore {
 
   hydrate(filterKeys: string[] = []) {
     this.snapshot = this.storage.loadTaskSnapshot(filterKeys);
+    if (this.prune()) this.storage.saveTaskSnapshot(this.snapshot);
+  }
+
+  /**
+   * Keep only tasks some filter still lists. Tasks completed or deleted outside
+   * the plugin otherwise linger forever: they reappear as ghost subtasks and grow
+   * localStorage until it hits the (small, on mobile) quota.
+   */
+  prune(): boolean {
+    let changed = false;
+    const { filterIndex, taskCache, timestamps, tasksById } = this.snapshot;
+    const newest = Math.max(0, ...Object.values(timestamps).map((stamp) => Number(stamp) || 0));
+    for (const key of new Set([...Object.keys(filterIndex), ...Object.keys(taskCache)])) {
+      const stamp = Number(timestamps[key] || 0);
+      if (stamp && newest - stamp > STALE_FILTER_MS) {
+        delete filterIndex[key];
+        delete taskCache[key];
+        delete timestamps[key];
+        changed = true;
+      }
+    }
+
+    const referenced = new Set<string>();
+    for (const ids of Object.values(filterIndex)) {
+      for (const id of Array.isArray(ids) ? ids : []) referenced.add(String(id));
+    }
+    for (const tasks of Object.values(taskCache)) {
+      for (const task of Array.isArray(tasks) ? tasks : []) referenced.add(String(task?.id ?? ""));
+    }
+    for (const id of Object.keys(tasksById)) {
+      if (!referenced.has(id)) {
+        delete tasksById[id];
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   get tasksById() {
@@ -63,6 +106,7 @@ export class TaskStore {
     this.snapshot.filterIndex[key] = ids;
     this.snapshot.taskCache[key] = normalizedTasks;
     this.snapshot.timestamps[key] = Date.now();
+    this.prune();
     this.persist();
 
     const changed = previousIds.length !== ids.length || previousIds.some((id, index) => id !== ids[index]);

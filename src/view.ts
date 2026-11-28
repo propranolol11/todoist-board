@@ -10,7 +10,10 @@ export interface TodoistBoardViewPlugin {
   labelCache: Label[];
   projectMap: Map<string, Project>;
   preloadFilters(): Promise<void>;
-  fetchFilteredTasksFromREST(apiKey: string, filter: string): Promise<{ results?: TodoistTask[] }>;
+  fetchFilteredTasksFromREST(apiKey: string, filter: string): Promise<{
+    results?: TodoistTask[];
+    source?: "remote" | "cache" | "empty";
+  }>;
   getViewTasks(filter: string): TodoistTask[];
   upsertTasks(filter: string, tasks: TodoistTask[]): void;
   renderTodoistBoard(
@@ -62,9 +65,11 @@ export class TodoistBoardView extends ItemView {
     }
 
     const response = await plugin.fetchFilteredTasksFromREST(plugin.settings.apiKey, defaultFilter);
+    // Only a real Todoist answer replaces the cache (an empty remote list is valid).
     const live = Array.isArray(response?.results) ? response.results : [];
-    const cachedTasks = live.length ? live : plugin.getViewTasks(defaultFilter);
-    plugin.upsertTasks(defaultFilter, cachedTasks);
+    const isRemote = response?.source === "remote";
+    const cachedTasks = isRemote ? live : plugin.getViewTasks(defaultFilter);
+    if (isRemote) plugin.upsertTasks(defaultFilter, cachedTasks);
 
     let projects = plugin.projectCache;
     let labels = plugin.labelCache;
