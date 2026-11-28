@@ -71,6 +71,9 @@ export class TodoistBoardStorage {
   }
 
   private loadValue<T>(key: string, fallback: T): T {
+    // A value in memory means the last localStorage write failed (e.g. quota),
+    // so it is newer than whatever localStorage still holds.
+    if (this.app && fallbackStore.has(key)) return fallbackStore.get(key) as T;
     try {
       const value: unknown = this.app?.loadLocalStorage(key);
       if (value !== null && value !== undefined) return value as T;
@@ -82,6 +85,7 @@ export class TodoistBoardStorage {
   }
 
   private loadString(key: string, fallback = ""): string {
+    if (this.app && fallbackStore.has(key)) return String(fallbackStore.get(key));
     try {
       const value: unknown = this.app?.loadLocalStorage(key);
       if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
@@ -96,26 +100,24 @@ export class TodoistBoardStorage {
     try {
       if (this.app) {
         this.app.saveLocalStorage(key, value);
+        fallbackStore.delete(key);
         return;
       }
     } catch {
-      // Fall back to the in-memory store for tests or blocked storage.
+      // Quota exceeded or blocked storage: drop the now-stale persisted copy so
+      // it can't be read back later, and keep the fresh value in memory.
+      try {
+        this.app?.saveLocalStorage(key, null);
+      } catch {
+        // Nothing more to do; the in-memory value still wins on reads.
+      }
     }
 
     writeJSON(key, value);
   }
 
   private saveString(key: string, value: string) {
-    try {
-      if (this.app) {
-        this.app.saveLocalStorage(key, value);
-        return;
-      }
-    } catch {
-      // Fall back to the in-memory store for tests or blocked storage.
-    }
-
-    writeJSON(key, value);
+    this.saveValue(key, value);
   }
 
   loadTaskSnapshot(filterKeys: string[] = []): TaskStoreSnapshot {

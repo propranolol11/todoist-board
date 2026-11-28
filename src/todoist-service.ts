@@ -27,6 +27,10 @@ export class TodoistRequestError extends Error {
   readonly status: number;
   readonly endpoint: string;
   readonly responseText: string;
+  /** Todoist's machine-readable error tag (API v1 JSON errors), when present. */
+  readonly errorTag?: string;
+  /** Seconds to wait before retrying, from `error_extra.retry_after`, when present. */
+  readonly retryAfter?: number;
 
   constructor(endpoint: string, status: number, responseText = "") {
     super(`[Todoist Board] Todoist request failed ${status} for ${endpoint}: ${responseText}`);
@@ -34,6 +38,23 @@ export class TodoistRequestError extends Error {
     this.status = status;
     this.endpoint = endpoint;
     this.responseText = responseText;
+    const details = parseErrorBody(responseText);
+    this.errorTag = details.errorTag;
+    this.retryAfter = details.retryAfter;
+  }
+}
+
+function parseErrorBody(responseText: string): { errorTag?: string; retryAfter?: number } {
+  try {
+    const body = asRecord(JSON.parse(responseText));
+    const extra = asRecord(body.error_extra);
+    const retryAfter = numberValue(extra.retry_after);
+    return {
+      errorTag: stringValue(body.error_tag),
+      retryAfter: retryAfter !== undefined && retryAfter >= 0 ? retryAfter : undefined,
+    };
+  } catch {
+    return {};
   }
 }
 
@@ -464,6 +485,7 @@ export class TodoistService {
           sync_token: "*",
           resource_types: JSON.stringify(["projects"]),
         }).toString(),
+        throw: false,
       });
       return response.status === 200;
     } catch {
@@ -504,6 +526,9 @@ export class TodoistService {
       });
       return { ok: true, data: response ? normalizeTask(response) : null };
     } catch (error) {
+      // A 4xx (bad token, bad input, rate limit, missing task) fails the same way
+      // over /sync, so only fall back for server errors and network failures.
+      if (isTodoistRequestError(error) && error.status < 500) throw error;
       await this.syncUpdateTask(taskId, args);
       return { ok: true, data: null, error };
     }
@@ -539,10 +564,9 @@ export class TodoistService {
         Accept: "application/json",
       },
       body: JSON.stringify(payload),
+      throw: false,
     });
-    if (response.status < 200 || response.status >= 300) {
-      throw new TodoistRequestError(`/tasks/${String(taskId)}/move`, response.status, response.text);
-    }
+    assertSuccessfulResponse(`/tasks/${String(taskId)}/move`, response.status, response.text);
     const raw = response.text || "";
     return raw ? normalizeTask(JSON.parse(raw)) : null;
   }
@@ -576,6 +600,7 @@ export class TodoistService {
       headers: {
         Authorization: this.authHeader(),
       },
+      throw: false,
     });
     assertSuccessfulResponse(`/tasks/${String(taskId)}`, response.status, response.text);
     return response;
@@ -590,6 +615,7 @@ export class TodoistService {
         "Content-Type": "application/json",
       },
       body: JSON.stringify(toRestTaskPayload(body)),
+      throw: false,
     });
     assertSuccessfulResponse(`/tasks/${String(taskId)}`, response.status, response.text);
     return response;
@@ -605,6 +631,7 @@ export class TodoistService {
         ...(options.body ? { "Content-Type": "application/json" } : {}),
       },
       body: options.body ? JSON.stringify(options.body) : undefined,
+      throw: false,
     });
     assertSuccessfulResponse(path, response.status, response.text);
     const raw = response.text || "";
@@ -679,6 +706,7 @@ export class TodoistService {
       body: new URLSearchParams({
         commands: JSON.stringify([command]),
       }).toString(),
+      throw: false,
     });
     assertSuccessfulResponse("/sync", response.status, response.text);
     const raw = response.text || "";

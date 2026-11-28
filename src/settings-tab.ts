@@ -11,6 +11,7 @@ export interface TodoistSettingsPlugin {
   saveSettings(): Promise<void>;
   savePluginData(): Promise<void>;
   validateTodoistApiKey(apiKey: string): Promise<boolean>;
+  onApiTokenSaved?(): Promise<void>;
 }
 
 export class TodoistBoardSettingTab extends PluginSettingTab {
@@ -141,6 +142,9 @@ export class TodoistBoardSettingTab extends PluginSettingTab {
           this.plugin.settings.apiKey = text.inputEl.value;
           await this.plugin.savePluginData();
           indicator.textContent = "Saved securely";
+          void this.plugin.onApiTokenSaved?.().catch(() => {
+            new Notice("Token saved, but Todoist could not be reached. Try syncing again shortly.");
+          });
         } catch {
           indicator.textContent = "Invalid token";
         }
