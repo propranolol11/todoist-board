@@ -567,6 +567,22 @@ export default class TodoistBoardPlugin extends Plugin {
     this.settings.manualOrders = orders;
   }
 
+  /** The sidebar's sort menu, anchored under its sort button. */
+  private openSortMenu(container: HTMLElement, anchor: HTMLElement) {
+    const filterKey = container.getAttribute("data-current-filter") || "";
+    const current = this.getSortMode(filterKey);
+    const menu = new Menu();
+    for (const mode of SORT_MODES) {
+      menu.addItem((item: MenuItem) => item
+        .setTitle(SORT_MODE_LABELS[mode])
+        .setIcon(SORT_MODE_ICONS[mode])
+        .setChecked(mode === current)
+        .onClick(() => this.applySidebarSortMode(container, filterKey, mode)));
+    }
+    const rect = anchor.getBoundingClientRect();
+    menu.showAtPosition({ x: rect.left, y: rect.bottom });
+  }
+
   /** Change a sidebar tab's sort and redraw it from the cache (no network). */
   private applySidebarSortMode(container: HTMLElement, filterKey: string, mode: SortMode) {
     this.setSortMode(filterKey, mode);
@@ -1934,17 +1950,19 @@ export default class TodoistBoardPlugin extends Plugin {
     // --- Wrap the filterBar with filterWrapper ---
     filterWrapper.appendChild(filterBar);
 
-    // --- Begin: Add Capture (+) Button before settings/refresh buttons ---
-    // Create Capture (+) Button using Obsidian icon
-    const captureBtn = this.createToolbarButton(
-      "plus-circle",
-      "Add task",
-      ["add-task-btn", "capture-btn"],
+    // Sort button (adding a task is the floating + at the bottom-right of the pane).
+    const currentFilterKey = container.getAttribute("data-current-filter") || "";
+    const sortBtn = this.createToolbarButton(
+      "arrow-up-down",
+      `Sort tasks (${SORT_MODE_LABELS[this.getSortMode(currentFilterKey)].toLowerCase()})`,
+      ["sort-btn"],
     );
-    captureBtn.onclick = () => {
-      void this.openAddTaskModal();
+    sortBtn.setAttribute("aria-haspopup", "menu");
+    sortBtn.onclick = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.openSortMenu(container, sortBtn);
     };
-    // --- End: Add Capture (+) Button ---
 
 
     // Set queue icon color to black
@@ -1955,7 +1973,7 @@ export default class TodoistBoardPlugin extends Plugin {
 
     toolbar.appendChild(filterWrapper);
     toolbar.appendChild(queueWrapper);
-    toolbar.appendChild(captureBtn);
+    toolbar.appendChild(sortBtn);
     toolbar.appendChild(settingsRefreshWrapper);
   }
   // ======================= ✏️ Async Edit Modal (instant open, lazy hydrate) =======================
@@ -2470,34 +2488,8 @@ export default class TodoistBoardPlugin extends Plugin {
     // Use append() instead of textContent to avoid overwriting icon
     syncOption.append("Manual sync");
 
-    // Sort option: the sidebar had no way to change how a tab is sorted.
-    const sortOption = activeDocument.adoptNode(createDiv());
-    sortOption.className = "menu-dropdown-item";
-    const sortIcon = activeDocument.adoptNode(createSpan());
-    setIcon(sortIcon, "arrow-up-down");
-    sortIcon.addClass("toolbar-icon");
-    sortOption.appendChild(sortIcon);
-    const currentSortFilter = container.getAttribute("data-current-filter") || "";
-    sortOption.append(`Sort: ${SORT_MODE_LABELS[this.getSortMode(currentSortFilter)]}`);
-    sortOption.onclick = () => {
-      closeMenu();
-      const filterKey = container.getAttribute("data-current-filter") || "";
-      const current = this.getSortMode(filterKey);
-      const menu = new Menu();
-      for (const mode of SORT_MODES) {
-        menu.addItem((item: MenuItem) => item
-          .setTitle(SORT_MODE_LABELS[mode])
-          .setIcon(SORT_MODE_ICONS[mode])
-          .setChecked(mode === current)
-          .onClick(() => this.applySidebarSortMode(container, filterKey, mode)));
-      }
-      const rect = menuBtn.getBoundingClientRect();
-      menu.showAtPosition({ x: rect.left, y: rect.bottom });
-    };
-
     menuDropdown.appendChild(settingsOption);
     menuDropdown.appendChild(syncOption);
-    menuDropdown.appendChild(sortOption);
 
     const divider = activeDocument.adoptNode(createDiv());
     divider.className = "menu-divider";

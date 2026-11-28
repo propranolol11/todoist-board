@@ -1,4 +1,4 @@
-import { ItemView, type WorkspaceLeaf } from "obsidian";
+import { ItemView, setIcon, type WorkspaceLeaf } from "obsidian";
 import { TODOIST_BOARD_VIEW_TYPE } from "./constants";
 import { getDefaultFilter } from "./settings";
 import type { Label, Project, TodoistBoardSettings, TodoistTask } from "./types";
@@ -9,6 +9,7 @@ export interface TodoistBoardViewPlugin {
   labelCache: Label[];
   projectMap: Map<string, Project>;
   preloadFilters(): Promise<void>;
+  openAddTaskModal(filter?: string, description?: string): Promise<void>;
   fetchFilteredTasksFromREST(apiKey: string, filter: string): Promise<{
     results?: TodoistTask[];
     source?: "remote" | "cache" | "empty";
@@ -54,6 +55,7 @@ export class TodoistBoardView extends ItemView {
     container.classList.add("todoist-board", "plugin-view");
 
     const plugin = this.plugin;
+    this.addFloatingAddButton(container);
     const defaultFilter = getDefaultFilter(plugin.settings);
     plugin.settings.currentFilter = defaultFilter;
     container.setAttribute("data-current-filter", String(defaultFilter));
@@ -85,6 +87,27 @@ export class TodoistBoardView extends ItemView {
 
     // Warm the other tabs in the background.
     void plugin.preloadFilters();
+  }
+
+  /**
+   * Todoist-style floating + at the bottom-right of the pane. It lives on the
+   * leaf (which does not scroll), outside the board that re-renders, so it
+   * stays put while tasks scroll underneath.
+   */
+  private addFloatingAddButton(board: HTMLElement) {
+    this.containerEl.addClass("todoist-board-leaf");
+    this.containerEl.querySelectorAll(":scope > .todoist-fab").forEach((el) => el.remove());
+    const fab = this.containerEl.createEl("button", {
+      cls: "todoist-fab",
+      attr: { type: "button", "aria-label": "Add task" },
+    });
+    setIcon(fab, "plus");
+    this.registerDomEvent(fab, "click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      // Pass the open tab, so e.g. adding from Today defaults the due date to today.
+      void this.plugin.openAddTaskModal(board.getAttribute("data-current-filter") || undefined);
+    });
   }
 
   async onClose() {
