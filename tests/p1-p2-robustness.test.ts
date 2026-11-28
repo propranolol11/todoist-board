@@ -285,3 +285,36 @@ test("polling refreshes immediately when the app comes back online or into view"
   stop();
   Object.defineProperty(globalThis, "window", { configurable: true, value: previousWindow });
 });
+
+test("due-date sort orders today's tasks by time, untimed ones last (like Todoist)", async () => {
+  const { sortTasksLikeTodoist } = await import("../src/sort.ts");
+  const tasks: TodoistTask[] = [
+    // API v1 sends timed dues in `date`; titles/priorities are chosen so neither decides the order.
+    { id: "habit", content: "A habit", priority: 4, due: { date: "2026-11-28" } },
+    { id: "resp", content: "B responsibility", priority: 1, due: { date: "2026-11-28T17:00:00" } },
+    { id: "thing", content: "C thing", priority: 1, due: { date: "2026-11-28T11:00:00" } },
+    { id: "appt", content: "D appointment", priority: 1, due: { date: "2026-11-28T09:00:00" } },
+  ];
+  assert.deepEqual(
+    sortTasksLikeTodoist(tasks, "Due Date", "Europe/Amsterdam").map((task) => task.id),
+    ["appt", "thing", "resp", "habit"],
+  );
+
+  // Fixed-timezone tasks (UTC with Z) and old REST `datetime` caches sort by their real time.
+  const mixed: TodoistTask[] = [
+    { id: "noon-local", content: "x", due: { date: "2026-11-28T12:00:00" } },
+    { id: "nine-utc", content: "y", due: { date: "2026-11-28T09:00:00Z" } }, // 10:00 in Amsterdam
+    { id: "legacy-8", content: "z", due: { date: "2026-11-28", datetime: "2026-11-28T08:00:00+01:00" } },
+  ];
+  assert.deepEqual(
+    sortTasksLikeTodoist(mixed, "Due Date", "Europe/Amsterdam").map((task) => task.id),
+    ["legacy-8", "nine-utc", "noon-local"],
+  );
+
+  // Overdue days still come first; timed beats untimed only within the same day.
+  const days: TodoistTask[] = [
+    { id: "today-9", content: "a", due: { date: "2026-11-28T09:00:00" } },
+    { id: "yesterday", content: "b", due: { date: "2026-11-27" } },
+  ];
+  assert.deepEqual(sortTasksLikeTodoist(days, "Due Date", "Europe/Amsterdam").map((task) => task.id), ["yesterday", "today-9"]);
+});
