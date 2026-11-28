@@ -7867,50 +7867,65 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
   position: relative;
 }
 
-.todoist-board-leaf > .todoist-fab {
-  --todoist-fab-size: 52px;
+/* The board itself is z-index 1000 (see .todoist-board); the button must sit
+   above it or taps land on the board even though the button is visible. */
+.workspace-leaf-content.todoist-board-leaf > .todoist-fab {
+  --todoist-fab-size: 54px;
   position: absolute;
   right: 18px;
   bottom: 18px;
-  z-index: 5;
+  z-index: 1001;
   display: flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   width: var(--todoist-fab-size);
   height: var(--todoist-fab-size);
+  min-width: var(--todoist-fab-size);
+  aspect-ratio: 1 / 1;
   padding: 0;
+  margin: 0;
   border: none;
   border-radius: 50%;
   background: #dc4c3e; /* Todoist red */
   color: #ffffff;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.18);
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
   transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
 }
 
-.todoist-board-leaf > .todoist-fab svg {
-  width: 26px;
-  height: 26px;
-  stroke-width: 2.25;
+/* Desktop: Obsidian's status bar floats over the bottom-right corner. */
+body:not(.is-mobile) .workspace-leaf-content.todoist-board-leaf > .todoist-fab {
+  bottom: 40px;
 }
 
-.todoist-board-leaf > .todoist-fab:hover {
+.workspace-leaf-content.todoist-board-leaf > .todoist-fab svg {
+  width: 28px;
+  height: 28px;
+  stroke-width: 2.5;
+  stroke: currentColor;
+}
+
+.workspace-leaf-content.todoist-board-leaf > .todoist-fab:hover {
   background: #c53727;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.26), 0 2px 4px rgba(0, 0, 0, 0.2);
 }
 
-.todoist-board-leaf > .todoist-fab:active {
+.workspace-leaf-content.todoist-board-leaf > .todoist-fab:active {
   transform: scale(0.94);
 }
 
-.todoist-board-leaf > .todoist-fab:focus-visible {
+.workspace-leaf-content.todoist-board-leaf > .todoist-fab:focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: 3px;
 }
 
 /* Leave room so the last task can scroll clear of the floating button. */
 .todoist-board.plugin-view .list-wrapper {
-  padding-bottom: 84px;
+  padding-bottom: 96px;
 }
 
 .sort-btn {
@@ -7930,7 +7945,7 @@ body.theme-dark .sort-btn {
 }
 
 @media (hover: none) {
-  .todoist-board-leaf > .todoist-fab:hover {
+  .workspace-leaf-content.todoist-board-leaf > .todoist-fab:hover {
     background: #dc4c3e;
   }
 }

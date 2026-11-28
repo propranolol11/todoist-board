@@ -33,7 +33,7 @@ import { TaskModalFieldError, TaskSheetModal } from "./src/modals/task-sheet-mod
 import { getAddTaskDefaultsFromFilter } from "./src/add-task-defaults";
 import { buildAddTaskDue, buildTaskDueUpdate, getTaskDateFields } from "./src/task-dates";
 import { openFilterSettingsModal } from "./src/modals/filter-settings-modal";
-import { buildRenderInput as buildRenderInputCore } from "./src/sort";
+import { buildRenderInput as buildRenderInputCore, normalizeSortMode, orderTasksForRender } from "./src/sort";
 import { startTaskPolling } from "./src/polling";
 import { TodoistBoardView } from "./src/view";
 import { TodoistBoardSettingTab } from "./src/settings-tab";
@@ -565,6 +565,12 @@ export default class TodoistBoardPlugin extends Plugin {
     const keys = Object.keys(orders);
     for (const key of keys.slice(0, Math.max(0, keys.length - 50))) delete orders[key];
     this.settings.manualOrders = orders;
+  }
+
+  /** The sort mode of the board a list belongs to (set by buildRenderInput / the inline toolbar). */
+  private sortModeForList(listWrapper: HTMLElement, filterKey: string): SortMode {
+    const fromBoard = listWrapper.closest<HTMLElement>(".todoist-board")?.dataset.sortMode;
+    return normalizeSortMode(fromBoard || this.getSortMode(filterKey));
   }
 
   /** The sidebar's sort menu, anchored under its sort button. */
@@ -1171,7 +1177,9 @@ export default class TodoistBoardPlugin extends Plugin {
 
               void this.renderTaskList(
                 listWrapper,
-                sourcePath,
+                // The board's own filter (was the note path, which made every
+                // inline board share one default drag-order key).
+                `filter: ${currentFilterKey}`,
                 this.settings.apiKey,
                 { tasks: viewTasks, projects, labels }
               );
@@ -2878,12 +2886,9 @@ export default class TodoistBoardPlugin extends Plugin {
       const orderKey = filters.join(",");
       const savedOrder = this.getManualOrder(orderKey);
 
-      const orderIndex = new Map(savedOrder.map((id, index) => [String(id), index]));
-      tasks.sort((a, b) =>
-        (orderIndex.get(String(a.id)) ?? Number.MAX_SAFE_INTEGER) -
-        (orderIndex.get(String(b.id)) ?? Number.MAX_SAFE_INTEGER));
-
-      const taskList: Task[] = Array.isArray(tasks) ? tasks : [];
+      // The drag order applies only in Manual mode. (This used to re-sort the
+      // caller's array in place, so a saved drag order overrode Priority/Due date.)
+      const taskList: Task[] = orderTasksForRender(tasks, this.sortModeForList(listWrapper, filterKey), getZone(this.settings), savedOrder);
       this.currentRenderOwner = this.renderScopeFor(listWrapper);
       this.renderTaskRowsWithSubtasks(
         listWrapper,
@@ -2981,11 +2986,12 @@ export default class TodoistBoardPlugin extends Plugin {
     const orderKey = filters.join(",");
     const savedOrder = this.getManualOrder(orderKey);
 
-    const taskList: Task[] = Array.isArray(tasks) ? tasks : [];
-    const orderIndex = new Map(savedOrder.map((id, index) => [String(id), index]));
-    taskList.sort((a: Task, b: Task) =>
-      (orderIndex.get(String(a.id)) ?? Number.MAX_SAFE_INTEGER) -
-      (orderIndex.get(String(b.id)) ?? Number.MAX_SAFE_INTEGER));
+    const taskList: Task[] = orderTasksForRender(
+      Array.isArray(tasks) ? tasks : [],
+      this.sortModeForList(listWrapper, filterKey),
+      getZone(this.settings),
+      savedOrder,
+    );
 
     // Removed local date comparison due to timezone mismatch issues (see GitHub issue #timezone-bug)
     // If any previous logic filtered tasks based on local date (e.g., new Date(task.due.date)), it is now removed.

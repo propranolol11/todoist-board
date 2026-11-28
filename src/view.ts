@@ -97,16 +97,22 @@ export class TodoistBoardView extends ItemView {
   private addFloatingAddButton(board: HTMLElement) {
     this.containerEl.addClass("todoist-board-leaf");
     this.containerEl.querySelectorAll(":scope > .todoist-fab").forEach((el) => el.remove());
-    const fab = this.containerEl.createEl("button", {
+    // A div, not a <button>: Obsidian's mobile/tablet button styles override the
+    // circle shape and size.
+    const fab = this.containerEl.createDiv({
       cls: "todoist-fab",
-      attr: { type: "button", "aria-label": "Add task" },
+      attr: { role: "button", tabindex: "0", "aria-label": "Add task" },
     });
     setIcon(fab, "plus");
-    this.registerDomEvent(fab, "click", (event) => {
+    const open = (event: Event) => {
       event.preventDefault();
       event.stopPropagation();
       // Pass the open tab, so e.g. adding from Today defaults the due date to today.
       void this.plugin.openAddTaskModal(board.getAttribute("data-current-filter") || undefined);
+    };
+    this.registerDomEvent(fab, "click", open);
+    this.registerDomEvent(fab, "keydown", (event: KeyboardEvent) => {
+      if (event.key === "Enter" || event.key === " ") open(event);
     });
   }
 
