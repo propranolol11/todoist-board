@@ -16,6 +16,10 @@ export class TaskActions {
     return this.todoistService.completeTask(taskId);
   }
 
+  reopenTask(taskId: string): Promise<ActionResult> {
+    return this.todoistService.reopenTask(taskId);
+  }
+
   deleteTask(taskId: string) {
     return this.todoistService.deleteTask(taskId);
   }

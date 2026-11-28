@@ -1,5 +1,16 @@
 import type { TaskStoreSnapshot, TodoistTask } from "./types";
 import { TodoistBoardStorage } from "./storage";
+import { taskFingerprint } from "./task-fingerprint";
+import { startTimer, stopTimer } from "./timers";
+
+export interface TaskStoreOptions {
+  /**
+   * Batch localStorage writes: each write serialises the whole store and runs
+   * on the main thread, and a single render can upsert several times.
+   * 0 (default) writes immediately.
+   */
+  persistDelayMs?: number;
+}
 
 export interface UpsertOptions {
   preferExisting?: boolean;
@@ -20,9 +31,12 @@ export class TaskStore {
     timestamps: {},
   };
   private readonly storage: TodoistBoardStorage;
+  private readonly persistDelayMs: number;
+  private persistTimer: number | undefined;
 
-  constructor(storage: TodoistBoardStorage) {
+  constructor(storage: TodoistBoardStorage, options: TaskStoreOptions = {}) {
     this.storage = storage;
+    this.persistDelayMs = Math.max(0, options.persistDelayMs ?? 0);
   }
 
   hydrate(filterKeys: string[] = []) {
@@ -90,6 +104,7 @@ export class TaskStore {
     const previousIds = Array.isArray(this.snapshot.filterIndex[key])
       ? this.snapshot.filterIndex[key].slice()
       : [];
+    const previousPrints = previousIds.map((id) => taskFingerprint(this.snapshot.tasksById[id]));
     const ids: string[] = [];
     const normalizedTasks: TodoistTask[] = [];
 
@@ -109,8 +124,52 @@ export class TaskStore {
     this.prune();
     this.persist();
 
-    const changed = previousIds.length !== ids.length || previousIds.some((id, index) => id !== ids[index]);
+    // Content-aware: a renamed or rescheduled task is a change too.
+    const changed = previousIds.length !== ids.length
+      || previousIds.some((id, index) => id !== ids[index])
+      || normalizedTasks.some((task, index) => taskFingerprint(task) !== previousPrints[index]);
     return { changed, ids };
+  }
+
+  /** Replace one task's fields everywhere it is listed (e.g. after a local edit). */
+  updateTask(taskId: string, patch: Partial<TodoistTask>): TodoistTask | undefined {
+    const id = String(taskId);
+    const current = this.snapshot.tasksById[id];
+    if (!current) return undefined;
+    const next = { ...current, ...patch, id: current.id } as TodoistTask;
+    this.snapshot.tasksById[id] = next;
+    for (const key of Object.keys(this.snapshot.taskCache)) {
+      const list = this.snapshot.taskCache[key];
+      if (!Array.isArray(list)) continue;
+      const index = list.findIndex((task) => String(task?.id ?? "") === id);
+      if (index >= 0) list[index] = next;
+    }
+    this.persist();
+    return next;
+  }
+
+  /** Ids of a task and all its known descendants (Todoist completes/deletes them together). */
+  collectWithDescendants(taskId: string): string[] {
+    const root = String(taskId);
+    const childrenOf = new Map<string, string[]>();
+    for (const task of Object.values(this.snapshot.tasksById)) {
+      const parent = String(task?.parentId ?? (task as { parent_id?: string | null })?.parent_id ?? "");
+      if (!parent) continue;
+      const list = childrenOf.get(parent) ?? [];
+      list.push(String(task.id));
+      childrenOf.set(parent, list);
+    }
+    const result: string[] = [];
+    const queue = [root];
+    const seen = new Set<string>();
+    while (queue.length) {
+      const id = queue.shift()!;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      result.push(id);
+      queue.push(...(childrenOf.get(id) ?? []));
+    }
+    return result;
   }
 
   removeEverywhere(taskId: string) {
@@ -125,6 +184,14 @@ export class TaskStore {
       this.snapshot.timestamps[filterKey] = Date.now();
     }
     this.persist();
+  }
+
+  /** Write any batched change now (plugin unload, app going to background). */
+  flush() {
+    if (this.persistTimer === undefined) return;
+    stopTimer(this.persistTimer);
+    this.persistTimer = undefined;
+    this.writeSnapshot();
   }
 
   clearFilter(filterKey: string) {
@@ -159,12 +226,22 @@ export class TaskStore {
   }
 
   persist() {
-    this.storage.saveTaskSnapshot(this.snapshot);
-    this.storage.saveLegacyTaskStore(this.snapshot.tasksById);
-    for (const filterKey of Object.keys(this.snapshot.filterIndex)) {
-      const ids = this.snapshot.filterIndex[filterKey] || [];
-      const tasks = ids.map((id) => this.snapshot.tasksById[id]).filter(Boolean);
-      this.storage.saveLegacyFilterCache(filterKey, tasks, ids, this.snapshot.timestamps[filterKey] || Date.now());
+    if (this.persistDelayMs === 0) {
+      this.writeSnapshot();
+      return;
     }
+    if (this.persistTimer !== undefined) return;
+    this.persistTimer = startTimer(() => {
+      this.persistTimer = undefined;
+      this.writeSnapshot();
+    }, this.persistDelayMs);
+    if (this.persistTimer === undefined) this.writeSnapshot(); // no timers available
   }
+
+  private writeSnapshot() {
+    // One write of the authoritative snapshot. (The old legacy writers re-read
+    // and re-wrote this same key once per filter.)
+    this.storage.saveTaskSnapshot(this.snapshot);
+  }
+
 }

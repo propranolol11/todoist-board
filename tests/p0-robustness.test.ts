@@ -64,10 +64,10 @@ test("a 4xx REST update is not retried over /sync", async () => {
   const urls: string[] = [];
   __setRequestUrl(async (args: RequestArgs) => {
     urls.push(args.url);
-    return { status: 429, text: "{}" };
+    return { status: 400, text: "{}" };
   });
-  const service = new TodoistService("token");
-  await assert.rejects(() => service.updateTask("1", { content: "x" }), (error: unknown) => isTodoistRequestError(error) && error.status === 429);
+  const service = new TodoistService("token", { sleep: async () => {} });
+  await assert.rejects(() => service.updateTask("1", { content: "x" }), (error: unknown) => isTodoistRequestError(error) && error.status === 400);
   assert.equal(urls.length, 1);
   assert.ok(!urls[0].endsWith("/sync"));
   __resetRequestUrl();
@@ -82,6 +82,7 @@ function makePlugin(apiKey: string) {
     metadataCache: { getFirstLinkpathDest: () => null },
   };
   plugin.ensureRefactoredRuntime(apiKey);
+  plugin.todoistService.sleep = async () => {}; // skip real retry backoff
   return plugin;
 }
 

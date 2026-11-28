@@ -201,7 +201,7 @@ test("a failed task read cannot accidentally overwrite an unknown recurring sche
     assert.equal(request.method, "GET");
     return { status: 503, text: "Unavailable" };
   });
-  await assert.rejects(() => new TodoistService("test-token").scheduleTask("task-1", { due_string: "tomorrow" }), /503/);
+  await assert.rejects(() => new TodoistService("test-token", { sleep: async () => {} }).scheduleTask("task-1", { due_string: "tomorrow" }), /503/);
 });
 
 test("today and tomorrow use the chosen timezone and preserve the repeat rule", async () => {

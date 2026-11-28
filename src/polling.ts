@@ -1,3 +1,4 @@
+import { taskListsDiffer } from "./task-fingerprint";
 import type { Label, Project, TodoistMetadata, TodoistTask } from "./types";
 
 export interface PollingPluginAdapter {
@@ -24,22 +25,26 @@ export interface PollingPluginAdapter {
   labelCacheTimestamp: number;
 }
 
+const RESUME_MIN_GAP_MS = 3000;
+
 export function startTaskPolling(plugin: PollingPluginAdapter, interval = 10000): () => void {
   let lastActivity = Date.now();
+  let lastPollAt = 0;
   let inFlight = false;
-  const events: Array<keyof WindowEventMap> = ["mousemove", "keydown", "click", "scroll"];
-  const handlers: { event: keyof WindowEventMap; fn: EventListener }[] = [];
+  const cleanups: Array<() => void> = [];
   const updateActivity = () => {
     lastActivity = Date.now();
   };
 
-  events.forEach((event) => {
-    window.addEventListener(event, updateActivity, { passive: true });
-    handlers.push({ event, fn: updateActivity });
-  });
+  // Touch/pointer events cover mobile (no mousemove there). Capture phase makes
+  // scrolling inside panes count too: element scroll events don't bubble.
+  const activityEvents = ["pointerdown", "touchstart", "keydown", "wheel", "scroll", "mousemove"];
+  for (const event of activityEvents) {
+    window.addEventListener(event, updateActivity, { passive: true, capture: true });
+    cleanups.push(() => window.removeEventListener(event, updateActivity, { capture: true }));
+  }
 
-  const timer = window.setInterval(() => {
-    void (async () => {
+  const poll = async () => {
     if (inFlight) return;
     if (!plugin.settings.apiKey) return;
     if (typeof navigator !== "undefined" && !navigator.onLine) return;
@@ -47,6 +52,7 @@ export function startTaskPolling(plugin: PollingPluginAdapter, interval = 10000)
     if (Date.now() - lastActivity >= interval * 2) return;
 
     inFlight = true;
+    lastPollAt = Date.now();
     try {
       const filters = Array.from(
         new Set(
@@ -75,8 +81,8 @@ export function startTaskPolling(plugin: PollingPluginAdapter, interval = 10000)
         && Date.now() - plugin.projectCacheTimestamp < 5 * 60 * 1000;
       if (!metadataFresh) {
         const metadata = await plugin.fetchMetadataFromSync(plugin.settings.apiKey);
-        plugin.projectCache = metadata.projects || [];
-        plugin.labelCache = metadata.labels || [];
+        if (Array.isArray(metadata.projects) && metadata.projects.length) plugin.projectCache = metadata.projects;
+        plugin.labelCache = metadata.labels || plugin.labelCache;
         plugin.projectCacheTimestamp = Date.now();
         plugin.labelCacheTimestamp = Date.now();
       }
@@ -95,39 +101,39 @@ export function startTaskPolling(plugin: PollingPluginAdapter, interval = 10000)
     } finally {
       inFlight = false;
     }
-    })();
+  };
+
+  // Coming back to the app (phone unlocked, window refocused) or reconnecting
+  // is exactly when the board is most likely stale: refresh straight away.
+  const resume = () => {
+    lastActivity = Date.now();
+    if (Date.now() - lastPollAt < RESUME_MIN_GAP_MS) return;
+    void poll();
+  };
+  const onVisibility = () => {
+    if (activeDocument.visibilityState === "visible") resume();
+  };
+  for (const event of ["online", "focus"]) {
+    window.addEventListener(event, resume);
+    cleanups.push(() => window.removeEventListener(event, resume));
+  }
+  const doc = activeDocument as Partial<Document>;
+  if (typeof doc.addEventListener === "function") {
+    doc.addEventListener("visibilitychange", onVisibility);
+    cleanups.push(() => doc.removeEventListener?.("visibilitychange", onVisibility));
+  }
+
+  const timer = window.setInterval(() => {
+    void poll();
   }, interval);
 
   return () => {
     window.clearInterval(timer);
-    handlers.forEach(({ event, fn }) => window.removeEventListener(event, fn));
+    for (const cleanup of cleanups.splice(0)) cleanup();
   };
 }
 
+/** Any change to membership, order, or a displayed field (priority, section, description, deadline…). */
 export function hasTaskChanges(previous: TodoistTask[], next: TodoistTask[]): boolean {
-  const oldTasks = Array.isArray(previous) ? previous : [];
-  const newTasks = Array.isArray(next) ? next : [];
-  if (oldTasks.length !== newTasks.length) return true;
-
-  const oldIds = new Set(oldTasks.map((task) => String(task.id)));
-  const newIds = new Set(newTasks.map((task) => String(task.id)));
-  if ([...oldIds].some((id) => !newIds.has(id))) return true;
-
-  return newTasks.some((task) => {
-    const previousTask = oldTasks.find((candidate) => String(candidate.id) === String(task.id));
-    if (!previousTask) return true;
-    const previousDue = previousTask.due?.datetime ?? previousTask.due?.date ?? null;
-    const nextDue = task.due?.datetime ?? task.due?.date ?? null;
-    const previousLabels = Array.isArray(previousTask.labels)
-      ? previousTask.labels.join(",")
-      : previousTask.labels;
-    const nextLabels = Array.isArray(task.labels)
-      ? task.labels.join(",")
-      : task.labels;
-
-    return previousDue !== nextDue
-      || previousTask.content !== task.content
-      || previousLabels !== nextLabels
-      || String(previousTask.projectId ?? "") !== String(task.projectId ?? "");
-  });
+  return taskListsDiffer(previous, next);
 }

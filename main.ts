@@ -26,7 +26,7 @@ import {
 import { StorageRepository } from "./src/storage-repository";
 import { TaskStore } from "./src/task-store";
 import { TodoistTokenStorage } from "./src/token-storage";
-import { TodoistService, isTodoistRequestError, type TodoistTaskFetchResult } from "./src/todoist-service";
+import { MAX_PAGE_SIZE, TodoistService, isTodoistRequestError, normalizeDue, type TodoistTaskFetchResult } from "./src/todoist-service";
 import { TaskActions } from "./src/task-actions";
 import { TaskModalFieldError, TaskSheetModal } from "./src/modals/task-sheet-modal";
 import { getAddTaskDefaultsFromFilter } from "./src/add-task-defaults";
@@ -77,6 +77,14 @@ declare global {
 }
 
 const TODOIST_BOARD_VIEW_TYPE = CORE_TODOIST_BOARD_VIEW_TYPE;
+
+/** Todoist API priority (4 = P1) → checkbox colour. */
+const PRIORITY_COLORS: Record<number, string> = {
+  4: "#d1453b", // P1 - red
+  3: "#eb8909", // P2 - orange
+  2: "#246fe0", // P3 - blue
+  1: "#808080", // P4 - grey
+};
 
 const DEFAULT_SETTINGS: TodoistBoardSettings = CORE_DEFAULT_SETTINGS;
 
@@ -198,8 +206,13 @@ export default class TodoistBoardPlugin extends Plugin {
   private taskActions!: TaskActions;
   private stopTaskPolling?: () => void;
   private settingsTab?: TodoistBoardSettingTab;
-  private readonly taskPageSize = 100;
+  private readonly taskPageSize = MAX_PAGE_SIZE;
+  private metadataInflight: Promise<{ projects: Project[]; sections: GetSectionsResponse[]; labels: Label[] }> | null = null;
+  private visibleRefreshInflight: Promise<void> | null = null;
+  private static readonly METADATA_TTL_MS = 5 * 60 * 1000;
   private filterNextCursor: Record<string, string | null> = {};
+  /** True when Todoist has more tasks than were fetched (cursor or not). */
+  private filterHasMore: Record<string, boolean> = {};
   private taskHierarchy = new TaskHierarchy();
   private globalEventListenersRegistered = false;
   private activeTaskDragCancel: (() => void) | null = null;
@@ -220,7 +233,7 @@ export default class TodoistBoardPlugin extends Plugin {
     if (!this.storage) this.storage = new TodoistBoardStorage(this.app);
     if (!this.storageRepository) this.storageRepository = new StorageRepository(this.storage, this.app);
     if (!this.taskStoreController) {
-      this.taskStoreController = new TaskStore(this.storage);
+      this.taskStoreController = new TaskStore(this.storage, { persistDelayMs: 400 });
       const filters = (this.settings?.filters || DEFAULT_SETTINGS.filters || [])
         .map((filter) => String(filter.filter));
       this.taskStoreController.hydrate(filters);
@@ -282,20 +295,15 @@ export default class TodoistBoardPlugin extends Plugin {
             { tasks: tasksForView, projects: this.projectCache, labels: this.labelCache }
           );
           const badge = board.querySelector(`.filter-row[data-filter="${f}"] .filter-badge-count`);
-          if (badge) badge.textContent = this.formatFilterCount(tasksForView.length, Boolean(this.filterNextCursor[f]));
+          if (badge) badge.textContent = this.formatFilterCount(tasksForView.length, this.hasMoreTasks(f));
         });
       } catch {
         // Ignore sidebar refresh failures; the next render cycle will recover.
       }
     }
-    this.refreshAllInlineBoards();
-  }
-
-  private deleteTaskEverywhere(taskId: string) {
-    this.ensureRefactoredRuntime();
-    this.taskStoreController.removeEverywhere(String(taskId));
-    this.syncTaskStoreRefs();
-    this.refreshAllInlineBoards();
+    // Redraw inline boards only when this changed something; renders call
+    // upsertTasks themselves, and refreshing unconditionally caused render storms.
+    if (changed) this.refreshAllInlineBoards();
   }
 
   public getViewTasks(filterKey: string): Task[] {
@@ -322,11 +330,15 @@ export default class TodoistBoardPlugin extends Plugin {
         cursor: options.cursor,
         limit: this.taskPageSize,
       });
-      this.filterNextCursor[filterKey] = result.nextCursor || null;
+      const hasMore = Boolean(result.hasMore || result.nextCursor);
+      if (result.source === "remote") {
+        this.filterNextCursor[filterKey] = result.nextCursor || null;
+        this.filterHasMore[filterKey] = hasMore;
+      }
       return {
         results: Array.isArray(result.results) ? result.results : [],
         nextCursor: result.nextCursor || null,
-        hasMore: Boolean(result.nextCursor),
+        hasMore,
         source: result.source,
       };
     } catch (error) {
@@ -338,7 +350,7 @@ export default class TodoistBoardPlugin extends Plugin {
       return {
         results: cached,
         nextCursor: this.filterNextCursor[filterKey] ?? null,
-        hasMore: Boolean(this.filterNextCursor[filterKey]),
+        hasMore: this.hasMoreTasks(filterKey),
         source: cached.length ? "cache" : "empty",
         error,
       };
@@ -374,12 +386,67 @@ export default class TodoistBoardPlugin extends Plugin {
   }> {
     this.ensureRefactoredRuntime(apiKey);
     if (!String(apiKey || "").trim()) return this.storage.loadMetadata();
-    const metadata = await this.todoistService.fetchMetadata();
-    if (metadata.projects.length || metadata.labels.length || metadata.sections.length) {
-      this.storage.saveMetadata(metadata);
-      return metadata;
-    }
-    return this.storage.loadMetadata();
+    // Several boards render at once; share one round of requests between them.
+    if (this.metadataInflight) return this.metadataInflight;
+    this.metadataInflight = (async () => {
+      try {
+        const metadata = await this.todoistService.fetchMetadata();
+        this.storage.saveMetadata(metadata);
+        return metadata;
+      } catch {
+        return this.storage.loadMetadata();
+      } finally {
+        this.metadataInflight = null;
+      }
+    })();
+    return this.metadataInflight;
+  }
+
+  /** Refresh projects/labels only when the cache is older than the TTL. */
+  private async refreshMetadataIfStale(apiKey = this.settings.apiKey): Promise<void> {
+    const fresh = this.projectCache.length > 0
+      && Date.now() - this.projectCacheTimestamp < TodoistBoardPlugin.METADATA_TTL_MS;
+    if (fresh) return;
+    const metadata = await this.fetchMetadataFromSync(apiKey);
+    this.applyMetadata(metadata);
+  }
+
+  private applyMetadata(metadata: { projects: Project[]; labels: Label[] }) {
+    if (Array.isArray(metadata.projects) && metadata.projects.length) this.projectCache = metadata.projects;
+    if (Array.isArray(metadata.labels)) this.labelCache = metadata.labels;
+    this.projectCacheTimestamp = Date.now();
+    this.labelCacheTimestamp = Date.now();
+    this.projectMap.clear();
+    for (const project of this.projectCache) this.projectMap.set(String(project.id), project);
+  }
+
+  /**
+   * Refetch only the filters that are on screen (sidebar and inline boards),
+   * then redraw them. Used after the board changes a task, so membership
+   * (e.g. a task moved to today) is correct without reloading every filter.
+   */
+  async refreshVisibleBoards(): Promise<void> {
+    if (this.visibleRefreshInflight) return this.visibleRefreshInflight;
+    this.visibleRefreshInflight = (async () => {
+      try {
+        const filters = Array.from(new Set(
+          Array.from(activeDocument.querySelectorAll<HTMLElement>(".todoist-board[data-current-filter]"))
+            .map((el) => el.getAttribute("data-current-filter") || "")
+            .filter(Boolean),
+        ));
+        for (const filter of filters) {
+          const response = await this.fetchFilteredTasksFromREST(this.settings.apiKey, filter);
+          if (response.source === "remote") {
+            this.upsertTasks(filter, response.results, { silentSidebar: true });
+          }
+        }
+        this.rerenderTasks();
+        this.refreshAllInlineBoards();
+      } finally {
+        this.visibleRefreshInflight = null;
+      }
+    })();
+    return this.visibleRefreshInflight;
   }
 
   private getTokenStorage() {
@@ -418,9 +485,12 @@ export default class TodoistBoardPlugin extends Plugin {
     });
   }
 
+  private hasMoreTasks(filterKey: string): boolean {
+    return Boolean(this.filterHasMore[filterKey] || this.filterNextCursor[filterKey]);
+  }
+
   private formatFilterCount(count: number, hasMore = false): string {
-    if (hasMore || count > this.taskPageSize) return `${this.taskPageSize}+`;
-    return String(count);
+    return hasMore ? `${count}+` : String(count);
   }
 
   private mergeTaskLists(existing: Task[], incoming: Task[]): Task[] {
@@ -552,9 +622,17 @@ export default class TodoistBoardPlugin extends Plugin {
   }
 
   // ======================= 🔄 Refresh All Inline Boards =======================
+  private inlineRefreshQueued = false;
+
+  /** Batched: any number of calls in one tick redraw each inline board once. */
   refreshAllInlineBoards() {
-    activeDocument.querySelectorAll(".todoist-inline-board").forEach((el) => {
-      el.dispatchEvent(new CustomEvent("todoist-inline-refresh", { bubbles: true }));
+    if (this.inlineRefreshQueued) return;
+    this.inlineRefreshQueued = true;
+    queueMicrotask(() => {
+      this.inlineRefreshQueued = false;
+      activeDocument.querySelectorAll(".todoist-inline-board").forEach((el) => {
+        el.dispatchEvent(new CustomEvent("todoist-inline-refresh", { bubbles: true }));
+      });
     });
   }
   async preloadFilters(): Promise<void> {
@@ -562,7 +640,10 @@ export default class TodoistBoardPlugin extends Plugin {
     const cacheTTL = 24 * 60 * 60 * 1000;
     const filters = this.settings.filters || DEFAULT_SETTINGS.filters!;
 
-    await Promise.all(filters.map(async (f) => {
+    // One filter at a time: a burst of parallel requests at startup is what
+    // trips Todoist's rate limit, and this runs in the background anyway.
+    for (const f of filters) {
+      await (async () => {
       try {
         const key = f.filter;
         let localTasks = this.getViewTasks(key);
@@ -609,31 +690,111 @@ export default class TodoistBoardPlugin extends Plugin {
       } catch {
         // Ignore best-effort preload failures for optional filters.
       }
-    }));
+      })();
+    }
   }
 
   async completeTask(taskId: string): Promise<void> {
     this.ensureRefactoredRuntime(this.settings.apiKey);
-    await this.taskActions.completeTask(taskId);
-    this.deleteTaskEverywhere(String(taskId));
+    const id = String(taskId);
+    const task = this.taskStore[id];
+    const recurring = Boolean(task?.due?.is_recurring ?? task?.due?.isRecurring);
+    await this.taskActions.completeTask(id);
 
-    // Re-render all visible boards so every filter reflects the change
-    const boards = Array.from(activeDocument.querySelectorAll<HTMLElement>(".todoist-board.plugin-view"));
-    boards.forEach((board) => {
+    // Todoist completes subtasks with their parent. A recurring task instead moves
+    // to its next date; drop it now and let the refresh put it back where it belongs.
+    const removed = recurring ? [id] : this.taskStoreController.collectWithDescendants(id);
+    this.removeTasksEverywhere(removed);
+    this.renderSidebarBoardsFromStore();
+    this.refreshAllInlineBoards();
+
+    if (recurring) {
+      void this.refreshVisibleBoards();
+    } else {
+      this.showCompletedNotice(task?.content, id);
+    }
+  }
+
+  private removeTasksEverywhere(taskIds: string[]) {
+    this.ensureRefactoredRuntime();
+    for (const id of taskIds) {
+      this.taskStoreController.removeEverywhere(String(id));
+      this.removeTaskRows(String(id));
+    }
+    this.syncTaskStoreRefs();
+  }
+
+  /** Remove a task's rows from every board (sidebar and inline). */
+  private removeTaskRows(taskId: string) {
+    const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(taskId) : taskId.replace(/"/g, '\\"');
+    activeDocument.querySelectorAll<HTMLElement>(`[data-task-id="${escaped}"]`).forEach((row) => row.remove());
+  }
+
+  private renderSidebarBoardsFromStore() {
+    activeDocument.querySelectorAll<HTMLElement>(".todoist-board.plugin-view").forEach((board) => {
       const f = board.getAttribute("data-current-filter") || "today";
       const tasks = this.getViewTasks(f);
       this.renderTodoistBoard(board, `filter: ${f}`, {}, this.settings.apiKey, {
         tasks,
         projects: this.projectCache,
-        labels: this.labelCache
+        labels: this.labelCache,
       });
-      const selected = board.querySelector(".todoist-card.selected");
-      if (selected) selected.classList.remove("selected");
-      // update badge in this toolbar
+      board.querySelector(".todoist-card.selected")?.classList.remove("selected");
       const badge = board.querySelector(`.filter-row[data-filter="${f}"] .filter-badge-count`);
-      if (badge) badge.textContent = this.formatFilterCount(tasks.length, Boolean(this.filterNextCursor[f]));
+      if (badge) badge.textContent = this.formatFilterCount(tasks.length, this.hasMoreTasks(f));
     });
-    this.refreshAllInlineBoards();
+  }
+
+  private showCompletedNotice(content: string | undefined, taskId: string) {
+    const title = String(content || "Task").trim();
+    const fragment = createFragment();
+    fragment.createSpan({ text: `Completed “${title.length > 40 ? `${title.slice(0, 39)}…` : title}” ` });
+    const undo = fragment.createEl("button", { text: "Undo", cls: "todoist-undo-button" });
+    const notice = new Notice(fragment, 8000);
+    undo.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      notice.hide();
+      void this.undoCompleteTask(taskId);
+    });
+  }
+
+  private async undoCompleteTask(taskId: string) {
+    try {
+      this.ensureRefactoredRuntime(this.settings.apiKey);
+      await this.taskActions.reopenTask(taskId);
+      await this.refreshVisibleBoards();
+    } catch {
+      new Notice("Could not restore the task");
+    }
+  }
+
+  /**
+   * Today/Tomorrow from the chin bar or context menu. Updates the task in place
+   * (it should stay in views it still belongs to), then refetches visible
+   * filters so it leaves the ones it no longer matches.
+   */
+  private async rescheduleTaskFromUi(taskId: string, when: "today" | "tomorrow"): Promise<boolean> {
+    try {
+      this.ensureRefactoredRuntime(this.settings.apiKey);
+      const id = String(taskId);
+      const current = this.taskStore[id];
+      const zone = getZone(this.settings);
+      const result = when === "today"
+        ? await this.taskActions.scheduleTaskToday(id, current, zone)
+        : await this.taskActions.deferTaskToTomorrow(id, current, zone);
+      if (result.due) {
+        this.taskStoreController.updateTask(id, { due: normalizeDue(result.due) });
+        this.syncTaskStoreRefs();
+      }
+      this.renderSidebarBoardsFromStore();
+      this.refreshAllInlineBoards();
+      void this.refreshVisibleBoards();
+      return true;
+    } catch {
+      new Notice("Could not reschedule task");
+      return false;
+    }
   }
 
   private async openTodoistBoardInRightSidebar() {
@@ -1149,6 +1310,10 @@ export default class TodoistBoardPlugin extends Plugin {
       // (Removed polling-based initial render block; handled in TodoistBoardView.onOpen)
 
       this.registerDomEvent(activeDocument, "click", this._globalClickListener);
+      // Mobile can kill a backgrounded app without unloading plugins: write batched cache changes first.
+      this.registerDomEvent(activeDocument, "visibilitychange", () => {
+        if (activeDocument.visibilityState === "hidden") this.taskStoreController?.flush();
+      });
 
       // Start polling for task changes after initial rendering and setup
       this.stopTaskPolling?.();
@@ -1227,6 +1392,7 @@ export default class TodoistBoardPlugin extends Plugin {
   }
 
   onunload() {
+    this.taskStoreController?.flush();
     this.activeTaskDragCancel?.();
     this.activeTaskDragCancel = null;
     this.stopTaskPolling?.();
@@ -1589,7 +1755,7 @@ export default class TodoistBoardPlugin extends Plugin {
 	      const badgeCount = activeDocument.adoptNode(createSpan());
 	      badgeCount.className = "filter-badge-count";
 		      const filterCount = this.taskStoreController.getCount(String(opt.filter));
-	      badgeCount.textContent = this.formatFilterCount(filterCount, Boolean(this.filterNextCursor[String(opt.filter)]));
+	      badgeCount.textContent = this.formatFilterCount(filterCount, this.hasMoreTasks(String(opt.filter)));
 
       badge.appendChild(badgeBg);
       badge.appendChild(badgeCount);
@@ -1774,16 +1940,19 @@ export default class TodoistBoardPlugin extends Plugin {
         }
       }
 
+      // The snapshot the form was built from: every diff below is against it,
+      // even if the live copy arrives later.
+      const baseTask = task;
       const fields = {
-        title: String(task?.content ?? ""),
-        description: String(task?.description ?? ""),
-        ...getTaskDateFields(task, getZone(this.settings)),
-        deadline: String(task?.deadline?.date ?? ""),
-        priority: Number(task?.priority ?? 1) || 1,
-        projectId: String(task?.projectId ?? ""),
-        // Normalize labels to names; SDK expects array of label NAMES (not ids)
+        title: String(baseTask?.content ?? ""),
+        description: String(baseTask?.description ?? ""),
+        ...getTaskDateFields(baseTask, getZone(this.settings)),
+        deadline: String(baseTask?.deadline?.date ?? ""),
+        priority: Number(baseTask?.priority ?? 1) || 1,
+        projectId: String(baseTask?.projectId ?? ""),
+        // Normalize labels to names; the API expects label NAMES (not ids)
         labels: (() => {
-          const raw = task?.labels;
+          const raw = baseTask?.labels;
           if (!Array.isArray(raw)) return [] as string[];
           return raw.map((lab) => {
             if (typeof lab === "string") return lab; // already a name
@@ -1800,101 +1969,39 @@ export default class TodoistBoardPlugin extends Plugin {
         labels: this.labelCache,
         onSubmit: async (data) => {
           const id = String(taskId);
-          const prevProjectId = String((this.taskStore[id] ?? task)?.projectId || "");
-          const targetProjectId = String(data.projectId || "");
+          let saved = false;
 
           try {
-            // 1) Move first if project changed (server truth)
-            const prevProjectIdStr = String((prevProjectId ?? task?.projectId ?? "")).trim();
-            const targetProjectIdStr = String((targetProjectId ?? "")).trim();
-            if (targetProjectIdStr && targetProjectIdStr !== prevProjectIdStr) {
-              if (this.settings?.enableLogs) {
-                this.info("[Todoist Board] moving task", String(id), "from", prevProjectIdStr, "to", targetProjectIdStr);
+            // 1) Move first if the user picked another project (server truth)
+            const targetProjectId = String(data.projectId || "").trim();
+            if (targetProjectId && targetProjectId !== fields.projectId.trim()) {
+              const moved = await this.taskActions.moveTask(id, targetProjectId);
+              const local = this.taskStore[id] ?? baseTask;
+              if (local) {
+                this.taskStoreController.updateTask(id, {
+                  projectId: String(moved?.projectId ?? targetProjectId),
+                  ...(moved ? { parentId: moved.parentId ?? null, sectionId: moved.sectionId ?? null } : {}),
+                });
+                this.syncTaskStoreRefs();
               }
-
-              let moved: Task | null = null;
-
-              moved = await this.taskActions.moveTask(String(id), targetProjectIdStr);
-
-              // Keep local store consistent immediately (preserve camelCase shape expected by renderer)
-              {
-                const local: Task = (this.taskStore[String(id)] ?? task ?? { id: String(id), content: "" });
-
-                const movedProjectId = moved?.projectId ?? targetProjectIdStr;
-                const movedParentId = moved ? moved.parentId : undefined;
-                const movedSectionId = moved ? moved.sectionId : undefined;
-
-                local.projectId = String(movedProjectId || "");
-                if (movedParentId !== undefined) local.parentId = movedParentId ? String(movedParentId) : null;
-                if (movedSectionId !== undefined) local.sectionId = movedSectionId ? String(movedSectionId) : null;
-
-                this.taskStore[String(id)] = local;
-              }
-              if (this.settings?.enableLogs) {
-                this.info("[Todoist Board] moved task locally → projectId:", this.taskStore[String(id)]?.projectId);
-              }
-
-              // Make sure the destination project exists in caches (prevents blank project pill)
-              if (!this.projectMap.has(targetProjectIdStr)) {
-                try {
-                  const dest = await this.taskActions.getProject(targetProjectIdStr);
-                  if (dest) {
-                    if (!Array.isArray(this.projectCache)) this.projectCache = [];
-                    const idx = this.projectCache.findIndex((p) => String(p.id) === String(dest.id));
-                    if (idx >= 0) this.projectCache[idx] = dest;
-                    else this.projectCache.push(dest);
-                    this.projectMap.set(String(dest.id), dest);
-                  }
-                } catch {
-                  // Ignore destination metadata failures; the task move can still succeed.
-                }
-              }
-
-              // Make sure the destination project exists in caches (prevents blank project pill)
-              if (!this.projectMap.has(targetProjectId)) {
-                try {
-                  const dest = await this.taskActions.getProject(targetProjectId);
-                  if (dest) {
-                    if (!Array.isArray(this.projectCache)) this.projectCache = [];
-                    const idx = this.projectCache.findIndex((p) => String(p.id) === String(dest.id));
-                    if (idx >= 0) this.projectCache[idx] = dest;
-                    else this.projectCache.push(dest);
-                    this.projectMap.set(String(dest.id), dest);
-                  }
-                } catch {
-                  // Ignore destination metadata failures; the task move can still succeed.
-                }
-              }
+              await this.ensureProjectCached(targetProjectId);
             }
 
-            // 2) Update other editable fields
-            await this.taskActions.updateTask(id, {
-              content: data.title,
-              description: data.description,
-              ...buildTaskDueUpdate(task, fields, data, getZone(this.settings)),
-              deadlineDate: data.deadline || null,
-              priority: Number(data.priority) || 1,
-              // SDK expects label NAMES
-              labels: Array.isArray(data.labels) ? data.labels : []
-            });
-
-            // 3) Re-fetch fresh server copy, then update UI
-            const fresh = await this.taskActions.getTask(id);
-            if (fresh) {
-              this.taskStore[id] = fresh;
-            }
-
-            // Re-render boards
-            this.refreshAllInlineBoards();
-            activeDocument.querySelectorAll(".todoist-board.plugin-view").forEach((el) => {
-              const f = (el as HTMLElement).getAttribute("data-current-filter") || "today";
-              const tasks = this.getViewTasks(f);
-              this.renderTodoistBoard(el as HTMLElement, `filter: ${f}`, {}, this.settings.apiKey, {
-                tasks,
-                projects: this.projectCache,
-                labels: this.labelCache
-              });
-            });
+            // 2) Send only the fields the user changed, so edits made elsewhere
+            //    (e.g. in the Todoist app while this was open) are not overwritten.
+            const update: Record<string, unknown> = {
+              ...buildTaskDueUpdate(baseTask, fields, data, getZone(this.settings)),
+            };
+            // The modal trims what it submits; compare against the trimmed originals.
+            if (data.title !== fields.title.trim()) update.content = data.title;
+            if (data.description !== fields.description.trim()) update.description = data.description;
+            if ((data.deadline || "") !== (fields.deadline || "")) update.deadlineDate = data.deadline || null;
+            const priority = Number(data.priority) || 1;
+            if (priority !== fields.priority) update.priority = priority;
+            const nextLabels = Array.isArray(data.labels) ? data.labels : [];
+            if ([...nextLabels].sort().join("\n") !== [...fields.labels].sort().join("\n")) update.labels = nextLabels;
+            if (Object.keys(update).length) await this.taskActions.updateTask(id, update);
+            saved = true;
           } catch (error) {
             const repeatChanged = Boolean(data.repeats.trim()) && data.repeats.trim() !== fields.repeats.trim();
             if (repeatChanged && isTodoistInputRejection(error)) {
@@ -1903,6 +2010,24 @@ export default class TodoistBoardPlugin extends Plugin {
             new Notice("Update failed");
             throw error;
           }
+
+          // 3) The save succeeded. Refreshing the view is best-effort: a failure
+          //    here must not reopen the modal and invite a duplicate save.
+          if (saved) {
+            try {
+              const fresh = await this.taskActions.getTask(id);
+              if (fresh?.id) {
+                if (this.taskStore[id]) this.taskStoreController.updateTask(id, fresh);
+                else this.taskStore[id] = fresh;
+                this.syncTaskStoreRefs();
+              }
+            } catch {
+              // Keep the local copy; the background refresh below catches up.
+            }
+            this.renderSidebarBoardsFromStore();
+            this.refreshAllInlineBoards();
+            void this.refreshVisibleBoards();
+          }
         },
       });
       window.requestAnimationFrame(() => modal.focusTitle(true));
@@ -1910,6 +2035,22 @@ export default class TodoistBoardPlugin extends Plugin {
       await refresh;
       })();
     });
+  }
+
+  /** Make sure a project is in the caches (prevents a blank project pill after a move). */
+  private async ensureProjectCached(projectId: string) {
+    if (!projectId || this.projectMap.has(projectId)) return;
+    try {
+      const dest = await this.taskActions.getProject(projectId);
+      if (!dest) return;
+      if (!Array.isArray(this.projectCache)) this.projectCache = [];
+      const idx = this.projectCache.findIndex((p) => String(p.id) === String(dest.id));
+      if (idx >= 0) this.projectCache[idx] = dest;
+      else this.projectCache.push(dest);
+      this.projectMap.set(String(dest.id), dest);
+    } catch {
+      // Ignore destination metadata failures; the task move can still succeed.
+    }
   }
 
   // --- Add Task Modal ---
@@ -1963,8 +2104,7 @@ export default class TodoistBoardPlugin extends Plugin {
           throw error;
         }
         try {
-          await this.preloadFilters();
-          this.app.workspace.trigger("markdown-preview-rendered");
+          await this.refreshVisibleBoards();
         } catch {
           new Notice("Task added. Refresh the board to see it.");
         }
@@ -2007,7 +2147,6 @@ export default class TodoistBoardPlugin extends Plugin {
 
   // ======================= 🔄 Filter Click Handling =======================
   private async handleFilterClick(opt: Filter, container: HTMLElement, ctx: RenderContext, apiKey: string) {
-    const now = Date.now();
     // --- Render token logic to ensure only latest filter click is processed ---
     const renderToken = Date.now().toString();
     this.currentRenderToken = renderToken;
@@ -2058,11 +2197,8 @@ export default class TodoistBoardPlugin extends Plugin {
     });
     this.hideFilterLoading(container, confirmedFilter);
 
-    const metadata = await this.fetchMetadataFromSync(apiKey);
-    this.projectCache = metadata.projects;
-    this.labelCache = metadata.labels;
-    this.projectCacheTimestamp = now;
-    this.labelCacheTimestamp = now;
+    // Switching tabs must not refetch every project/section/label each time.
+    await this.refreshMetadataIfStale(apiKey);
   }
 
   private createToolbarButton(icon: string, label: string, classNames: string[] = []): HTMLButtonElement {
@@ -2796,12 +2932,8 @@ export default class TodoistBoardPlugin extends Plugin {
           item
             .setTitle("Schedule today")
             .setIcon("calendar")
-            .onClick(async () => {
-              this.ensureRefactoredRuntime(apiKey);
-              await this.taskActions.scheduleTaskToday(task.id, this.taskStore[task.id] ?? task, getZone(this.settings));
-              // Optimistic update
-              const dueSpan = row.querySelector(".due-inline");
-              if (dueSpan) dueSpan.textContent = "Today";
+            .onClick(() => {
+              void this.rescheduleTaskFromUi(task.id, "today");
             })
         );
       }
@@ -2811,12 +2943,8 @@ export default class TodoistBoardPlugin extends Plugin {
           item
             .setTitle("Schedule tomorrow")
             .setIcon("calendar-clock")
-            .onClick(async () => {
-              this.ensureRefactoredRuntime(apiKey);
-              await this.taskActions.deferTaskToTomorrow(task.id, this.taskStore[task.id] ?? task, getZone(this.settings));
-              // Optimistic update
-              const dueSpan = row.querySelector(".due-inline");
-              if (dueSpan) dueSpan.textContent = "Tomorrow";
+            .onClick(() => {
+              void this.rescheduleTaskFromUi(task.id, "tomorrow");
             })
         );
       }
@@ -2908,15 +3036,11 @@ export default class TodoistBoardPlugin extends Plugin {
       this.setupTaskInteractions(row, task, taskInner, apiKey, listWrapper, filters);
 
       const rowCheckbox = this.createPriorityCheckbox(task.priority ?? 1, async () => {
-        if (rowCheckbox.checked) {
-          await this.completeTask(task.id);
-          const taskRow = activeDocument.getElementById(task.id);
-          if (taskRow) taskRow.remove();
-          await this.savePluginData();
-          this.handleQueueCompletion(listWrapper);
-        }
+        await this.completeTask(task.id);
+        this.handleQueueCompletion(listWrapper);
       });
       rowCheckbox.classList.add(`priority-${task.priority}`);
+      row.style.setProperty("--prio-color", PRIORITY_COLORS[Number(task.priority ?? 1)] || "#999");
       // Move checkbox out of .task-inner and into .task before scrollWrapper
       row.appendChild(rowCheckbox);
 
@@ -3330,94 +3454,50 @@ export default class TodoistBoardPlugin extends Plugin {
     this.syncSelectedTaskState();
   }
 
-  private async setTaskToToday(taskId: string, apiKey: string, toolbar: HTMLElement, btn: HTMLElement) {
+  private async runBusyChinAction(btn: HTMLElement | null, action: () => Promise<boolean>) {
+    if (!btn) return;
     const busyButton = btn as BusyHTMLElement;
     if (busyButton._busy) return;
-
     busyButton._busy = true;
     const oldText = btn.innerText;
     btn.innerText = "⏳";
+    const ok = await action();
+    btn.innerText = ok ? "🎉" : "❌";
+    window.setTimeout(() => {
+      busyButton._busy = false;
+      btn.innerText = oldText;
+    }, 900);
+  }
 
-    try {
-      this.ensureRefactoredRuntime(apiKey);
-      const resp = await this.taskActions.scheduleTaskToday(taskId, this.taskStore[taskId], getZone(this.settings));
-
-      if (resp.status >= 200 && resp.status < 300) {
-        btn.innerText = "🎉";
-        this.clearTaskFocusAfterAction(taskId);
-        window.setTimeout(() => {
-          this.deleteTaskEverywhere(taskId);
-          const taskRow = activeDocument.getElementById(taskId);
-          if (taskRow) taskRow.remove();
-        }, 900);
-      } else {
-        btn.innerText = "❌";
-        new Notice("Failed to update task");
-      }
-    } catch {
-      btn.innerText = "❌";
-      new Notice("Could not update task");
-    } finally {
-      window.setTimeout(() => {
-        busyButton._busy = false;
-        btn.innerText = oldText;
-      }, 900);
-    }
+  private async setTaskToToday(taskId: string, apiKey: string, toolbar: HTMLElement, btn: HTMLElement) {
+    await this.runBusyChinAction(btn, async () => {
+      const ok = await this.rescheduleTaskFromUi(taskId, "today");
+      if (ok) this.clearTaskFocusAfterAction(taskId);
+      return ok;
+    });
   }
 
   private async deferTask(taskId: string, apiKey: string, toolbar: HTMLElement) {
-    const btn = toolbar.querySelector('.tomorrow-btn') as HTMLElement;
-    const busyButton = btn as BusyHTMLElement;
-    if (busyButton._busy) return;
-
-    busyButton._busy = true;
-    const oldText = btn.innerText;
-    btn.innerText = "⏳";
-
-    try {
-      this.ensureRefactoredRuntime(apiKey);
-      const resp = await this.taskActions.deferTaskToTomorrow(taskId, this.taskStore[taskId], getZone(this.settings));
-
-      if (resp.status >= 200 && resp.status < 300) {
-        btn.innerText = "🎉";
-        this.clearTaskFocusAfterAction(taskId);
-        window.setTimeout(() => {
-          this.deleteTaskEverywhere(taskId);
-          // Remove the task element from the DOM manually
-          const taskRow = activeDocument.getElementById(taskId);
-          if (taskRow) taskRow.remove();
-          // Will trigger re-render on next filter click
-        }, 900);
-      } else {
-        btn.innerText = "❌";
-        new Notice("Failed to update task");
-      }
-    } catch {
-      btn.innerText = "❌";
-      new Notice("Could not update task");
-    } finally {
-      window.setTimeout(() => {
-        busyButton._busy = false;
-        btn.innerText = oldText;
-      }, 900);
-    }
+    await this.runBusyChinAction(toolbar.querySelector<HTMLElement>(".tomorrow-btn"), async () => {
+      const ok = await this.rescheduleTaskFromUi(taskId, "tomorrow");
+      if (ok) this.clearTaskFocusAfterAction(taskId);
+      return ok;
+    });
   }
 
   private async updateTaskPriority(taskId: string, priority: number, apiKey: string) {
     try {
       this.ensureRefactoredRuntime(apiKey);
       await this.taskActions.updatePriority(taskId, priority);
-      // Optimistic update
-      const checkbox = activeDocument.querySelector(`.task[data-id="${taskId}"] input.todoist-checkbox`);
-      if (checkbox) {
-        checkbox.className = `todoist-checkbox priority-${priority}`;
-      }
-      this.applyChinPriorityState(
-        activeDocument.querySelector<HTMLElement>(`.task[data-id="${taskId}"] .priority-btn`),
-        priority,
-      );
-      const task = this.taskStore[String(taskId)];
-      if (task) task.priority = priority;
+      this.taskStoreController.updateTask(String(taskId), { priority });
+      this.syncTaskStoreRefs();
+      // Every board showing this task, not just the first one.
+      activeDocument.querySelectorAll<HTMLElement>(`.task[data-id="${taskId}"]`).forEach((row) => {
+        const checkbox = row.querySelector("input.todoist-checkbox");
+        if (checkbox) checkbox.className = `todoist-checkbox priority-${priority}`;
+        row.style.setProperty("--prio-color", PRIORITY_COLORS[priority] || "#999");
+        this.applyChinPriorityState(row.querySelector<HTMLElement>(".priority-btn"), priority);
+      });
       new Notice(`Priority updated to ${this.priorityLabel(priority)}`); // Todoist API P4=1, P1=High.
     } catch (e) {
       console.error("Failed to update priority", e);
@@ -3443,11 +3523,9 @@ export default class TodoistBoardPlugin extends Plugin {
         btn.innerText = "✅";
         this.clearTaskFocusAfterAction(taskId);
         window.setTimeout(() => {
-          this.deleteTaskEverywhere(taskId);
-          // Remove the task element from the DOM manually
-          const taskRow = activeDocument.getElementById(taskId);
-          if (taskRow) taskRow.remove();
-          // Will trigger re-render on next filter click
+          // Todoist deletes subtasks with their parent.
+          this.removeTasksEverywhere(this.taskStoreController.collectWithDescendants(taskId));
+          this.refreshAllInlineBoards();
         }, 900);
       } else {
         btn.innerText = "❌";
@@ -3711,51 +3789,40 @@ export default class TodoistBoardPlugin extends Plugin {
   }
 
 
-  createPriorityCheckbox(priority: number, onChange: () => void | Promise<void>): HTMLInputElement {
-    const priorityColors: Record<number, string> = {
-      4: "#d1453b",  // P1 - red
-      3: "#eb8909",  // P2 - orange
-      2: "#246fe0",  // P3 - blue
-      1: "#808080",  // P4 - grey
-    };
-
+  /**
+   * Completion checkbox. Feedback is immediate; if Todoist rejects the
+   * completion the row and checkbox are restored. Ignores taps while busy.
+   */
+  createPriorityCheckbox(priority: number, onComplete: () => void | Promise<void>): HTMLInputElement {
     const checkbox = activeDocument.adoptNode(createEl("input"));
     checkbox.type = "checkbox";
     checkbox.className = "todoist-checkbox";
-
-    const rowPrioColor = priorityColors[priority] || "#999";
-    const rowEl =
-      checkbox.closest<HTMLElement>(".todoist-card") ||
-      checkbox.closest<HTMLElement>(".task") ||
-      checkbox.closest<HTMLElement>(".task-row") ||
-      (checkbox.parentElement);
-
-    if (rowEl) rowEl.style.setProperty("--prio-color", rowPrioColor);
+    checkbox.dataset.priority = String(priority);
 
     // Prevent task selection when clicking checkbox
     checkbox.addEventListener("click", (e) => {
-      e.stopPropagation(); // Prevents selecting the task when checking
+      e.stopPropagation();
     });
+    let busy = false;
     checkbox.addEventListener("change", () => {
+      if (!checkbox.checked || busy) return;
+      busy = true;
+      checkbox.disabled = true;
+      const row = checkbox.closest<HTMLElement>(".task");
+      navigator.vibrate?.([20]);
+      row?.classList.add("task-checked-anim", "completed", "tb-dimming");
       void (async () => {
-      // Find the row (task container)
-      const row = checkbox.closest('.task');
-      await onChange();
-      // Animation and haptic feedback when marking complete
-      if (checkbox.checked && row) {
-        if (navigator.vibrate) navigator.vibrate([20]);
-        row.classList.add("task-checked-anim");
-        // Add completed class and fade out
-        row.classList.add("completed");
-        // TypeScript fix: cast row to HTMLElement for .style
-        const rowEl = row as HTMLElement;
-        rowEl.classList.add("tb-dimming");
-        window.setTimeout(() => {
-          // Optionally remove from DOM after 300ms
-          if (rowEl.parentElement) rowEl.parentElement.removeChild(rowEl);
-        }, 300);
-        window.setTimeout(() => rowEl.classList.remove("task-checked-anim"), 200);
-      }
+        try {
+          await onComplete();
+        } catch {
+          checkbox.checked = false;
+          row?.classList.remove("task-checked-anim", "completed", "tb-dimming");
+          new Notice("Could not complete task");
+        } finally {
+          busy = false;
+          checkbox.disabled = false;
+          window.setTimeout(() => row?.classList.remove("task-checked-anim"), 200);
+        }
       })();
     });
     return checkbox;
