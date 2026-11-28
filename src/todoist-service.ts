@@ -1,18 +1,87 @@
 import { requestUrl } from "obsidian";
+import type { RequestUrlParam, RequestUrlResponse } from "obsidian";
 import { DateTime } from "luxon";
 import { rescheduleTaskDue, toSyncTaskDue } from "./task-dates";
 import { wikilinksToObsidianUris } from "./obsidian-links";
 import type { ObsidianLinkContext } from "./obsidian-links";
+import { delay, startTimer, stopTimer } from "./timers";
 import type { ActionResult, Label, Project, Task, TodoistDue, TodoistMetadata, TodoistSection, TodoistTask } from "./types";
 
 export interface TodoistServiceOptions {
   getCachedTasks?: (filterKey: string) => TodoistTask[];
   getObsidianLinkContext?: () => ObsidianLinkContext;
+  /** Overridable for tests. */
+  sleep?: (ms: number) => Promise<void>;
+  timeoutMs?: number;
+  now?: () => number;
 }
 
 export interface TodoistPageOptions {
   cursor?: string | null;
   limit?: number;
+  /** Pages to follow when no cursor is given (each up to `limit` tasks). */
+  maxPages?: number;
+}
+
+export type ApiKeyCheck = "valid" | "invalid" | "unreachable";
+
+/** Todoist accepts at most 200 items per page. */
+export const MAX_PAGE_SIZE = 200;
+export const DEFAULT_MAX_FILTER_PAGES = 5;
+const DEFAULT_TIMEOUT_MS = 20_000;
+const MAX_RETRIES = 2;
+/** Longer waits are not slept through; the caller gets the error and a cooldown starts. */
+const MAX_RETRY_WAIT_MS = 15_000;
+const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 30_000;
+
+/** "always": safe to resend (reads, idempotent writes, uuid'd sync commands).
+ *  "rate-limit-only": resend only after a 429, which Todoist did not process. */
+type RetryMode = "always" | "rate-limit-only";
+
+export class TodoistTimeoutError extends Error {
+  readonly endpoint: string;
+
+  constructor(endpoint: string, timeoutMs: number) {
+    super(`[Todoist Board] Todoist request timed out after ${timeoutMs}ms for ${endpoint}`);
+    this.name = "TodoistTimeoutError";
+    this.endpoint = endpoint;
+  }
+}
+
+/**
+ * The API takes one filter per request, but Todoist's UI lets users write
+ * several separated by commas ("today, overdue"). Split on top-level commas,
+ * honouring parentheses, quotes and backslash escapes.
+ */
+export function splitFilterQuery(query: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote: string | null = null;
+  let current = "";
+  for (let i = 0; i < query.length; i += 1) {
+    const char = query[i];
+    if (char === "\\" && i + 1 < query.length) {
+      current += char + query[i + 1];
+      i += 1;
+      continue;
+    }
+    if (quote) {
+      if (char === quote) quote = null;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === "(") {
+      depth += 1;
+    } else if (char === ")") {
+      depth = Math.max(0, depth - 1);
+    } else if (char === "," && depth === 0) {
+      if (current.trim()) parts.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts.length ? parts : [query.trim()];
 }
 
 export interface TodoistTaskFetchResult {
@@ -104,6 +173,7 @@ type RequestOptions = {
   method?: "GET" | "POST" | "DELETE";
   query?: Record<string, string | number | boolean | null | undefined>;
   body?: Record<string, unknown>;
+  retry?: RetryMode;
 };
 
 const API_BASE = "https://api.todoist.com/api/v1";
@@ -186,12 +256,6 @@ export function isTodoistRequestError(error: unknown): error is TodoistRequestEr
   return error instanceof TodoistRequestError;
 }
 
-function assertSuccessfulResponse(endpoint: string, status: number, responseText = "") {
-  if (status < 200 || status >= 300) {
-    throw new TodoistRequestError(endpoint, status, responseText);
-  }
-}
-
 export function normalizeDue(due: unknown): TodoistDue | null {
   if (!due || typeof due !== "object") return null;
   const record = asRecord(due);
@@ -234,7 +298,7 @@ export function normalizeTask(task: unknown): TodoistTask {
     updatedAt: stringValue(record.updatedAt, record.updated_at),
     completedAt: nullableStringValue(record.completedAt, record.completed_at),
     completedByUid: nullableStringValue(record.completedByUid, record.completed_by_uid),
-    isCompleted: booleanValue(record.isCompleted, record.is_completed),
+    isCompleted: booleanValue(record.isCompleted, record.is_completed, record.checked),
     isDeleted: booleanValue(record.isDeleted, record.is_deleted),
     isCollapsed: booleanValue(record.isCollapsed, record.is_collapsed),
     childOrder: numberValue(record.childOrder, record.child_order),
@@ -393,6 +457,8 @@ export function toSyncTaskArgs(taskId: string, args: Partial<AddTaskArgs> | Reco
 export class TodoistService {
   private apiKey: string;
   private readonly options: TodoistServiceOptions;
+  private readonly inflight = new Map<string, Promise<RequestUrlResponse>>();
+  private cooldownUntil = 0;
 
   constructor(apiKey: string, options: TodoistServiceOptions = {}) {
     this.apiKey = normalizeApiToken(apiKey);
@@ -400,7 +466,9 @@ export class TodoistService {
   }
 
   setApiKey(apiKey: string) {
-    this.apiKey = normalizeApiToken(apiKey);
+    const next = normalizeApiToken(apiKey);
+    if (next !== this.apiKey) this.cooldownUntil = 0;
+    this.apiKey = next;
   }
 
   getApi(): TodoistApiShim {
@@ -427,20 +495,41 @@ export class TodoistService {
       return { results: this.getCachedTasks(key), source: "cache" as const };
     }
 
+    const limit = Math.min(Math.max(Number(options.limit) || MAX_PAGE_SIZE, 1), MAX_PAGE_SIZE);
     try {
-      const response = await this.requestPaginatedPage<unknown>("/tasks/filter", {
-        query: {
-          query: key,
-          limit: options.limit ?? 100,
-          cursor: options.cursor ?? undefined,
-        },
-      });
-      return {
-        results: response.results.map(normalizeTask),
-        source: "remote" as const,
-        nextCursor: response.nextCursor,
-        hasMore: Boolean(response.nextCursor),
-      };
+      const queries = splitFilterQuery(key);
+      if (options.cursor) {
+        // "Load more": continue the single query the cursor belongs to.
+        const page = await this.requestPaginatedPage<unknown>("/tasks/filter", {
+          query: { query: queries.length === 1 ? queries[0] : key, limit, cursor: options.cursor },
+        });
+        return {
+          results: page.results.map(normalizeTask),
+          source: "remote" as const,
+          nextCursor: page.nextCursor,
+          hasMore: Boolean(page.nextCursor),
+        };
+      }
+
+      const maxPages = Math.max(1, Number(options.maxPages) || DEFAULT_MAX_FILTER_PAGES);
+      const seen = new Set<string>();
+      const results: TodoistTask[] = [];
+      let nextCursor: string | null = null;
+      let hasMore = false;
+      for (const query of queries) {
+        const part = await this.fetchFilterPages(query, limit, maxPages);
+        for (const task of part.results) {
+          if (seen.has(task.id)) continue;
+          seen.add(task.id);
+          results.push(task);
+        }
+        if (part.nextCursor) {
+          hasMore = true;
+          // A cursor only continues one query, so it is offered for single queries.
+          if (queries.length === 1) nextCursor = part.nextCursor;
+        }
+      }
+      return { results, source: "remote" as const, nextCursor, hasMore };
     } catch (error) {
       if (isTodoistRequestError(error)) throw error;
       const cached = this.getCachedTasks(key);
@@ -448,49 +537,49 @@ export class TodoistService {
     }
   }
 
-  async fetchMetadata(): Promise<TodoistMetadata> {
-    try {
-      const projects = await this.getProjects();
-      let sections: TodoistSection[] = [];
-      if (projects.length) {
-        const grouped = await Promise.all(
-          projects.map(async (project) => {
-            try {
-              return await this.getSections(project.id);
-            } catch {
-              return [];
-            }
-          }),
-        );
-        sections = grouped.flat();
-      }
+  private async fetchFilterPages(query: string, limit: number, maxPages: number) {
+    const results: TodoistTask[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < maxPages; page += 1) {
+      const response: { results: unknown[]; nextCursor: string | null } = await this.requestPaginatedPage<unknown>("/tasks/filter", {
+        query: { query, limit, cursor: cursor ?? undefined },
+      });
+      results.push(...response.results.map(normalizeTask));
+      cursor = response.nextCursor;
+      if (!cursor) break;
+    }
+    return { results, nextCursor: cursor };
+  }
 
-      const labels = await this.getLabels();
-      return { projects, sections, labels };
+  /** Projects, every section (one paginated call, not one per project) and labels. Throws on failure. */
+  async fetchMetadata(): Promise<TodoistMetadata> {
+    const [projects, sections, labels] = await Promise.all([
+      this.getProjects(),
+      this.getAllSections(),
+      this.getLabels(),
+    ]);
+    return { projects, sections, labels };
+  }
+
+  /** Distinguishes a rejected token from a connection problem. Never retries. */
+  async checkApiKey(apiKey: string): Promise<ApiKeyCheck> {
+    try {
+      const response = await this.withTimeout(requestUrl({
+        url: toTodoistUrl("/projects", { limit: 1 }),
+        method: "GET",
+        headers: { Authorization: this.authHeader(apiKey), Accept: "application/json" },
+        throw: false,
+      }), "/projects");
+      if (response.status >= 200 && response.status < 300) return "valid";
+      if (response.status === 401 || response.status === 403) return "invalid";
+      return "unreachable";
     } catch {
-      return { projects: [], sections: [], labels: [] };
+      return "unreachable";
     }
   }
 
   async validateApiKey(apiKey: string): Promise<boolean> {
-    try {
-      const response = await requestUrl({
-        url: `${API_BASE}/sync`,
-        method: "POST",
-        headers: {
-          Authorization: this.authHeader(apiKey),
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: new URLSearchParams({
-          sync_token: "*",
-          resource_types: JSON.stringify(["projects"]),
-        }).toString(),
-        throw: false,
-      });
-      return response.status === 200;
-    } catch {
-      return false;
-    }
+    return (await this.checkApiKey(apiKey)) === "valid";
   }
 
   async getProjects(): Promise<Project[]> {
@@ -503,13 +592,22 @@ export class TodoistService {
     return sections.map(normalizeSection);
   }
 
+  async getAllSections(): Promise<TodoistSection[]> {
+    const sections = await this.requestPage<unknown>("/sections");
+    return sections.map(normalizeSection);
+  }
+
   async getLabels(): Promise<Label[]> {
     const labels = await this.requestPage<unknown>("/labels");
     return labels.map(normalizeLabel);
   }
 
   async addTask(args: AddTaskArgs): Promise<TodoistTask> {
-    const task = await this.request<unknown>("/tasks", { method: "POST", body: toRestTaskPayload(args, this.options.getObsidianLinkContext?.()) });
+    const task = await this.request<unknown>("/tasks", {
+      method: "POST",
+      body: toRestTaskPayload(args, this.options.getObsidianLinkContext?.()),
+      retry: "rate-limit-only", // resending a create after a 5xx could duplicate the task
+    });
     return normalizeTask(task);
   }
 
@@ -523,6 +621,8 @@ export class TodoistService {
       const response = await this.request<unknown>(`/tasks/${encodeURIComponent(String(taskId))}`, {
         method: "POST",
         body: toRestTaskPayload(args, this.options.getObsidianLinkContext?.()),
+        // A 5xx falls back to /sync below (which retries itself), so only wait out rate limits here.
+        retry: "rate-limit-only",
       });
       return { ok: true, data: response ? normalizeTask(response) : null };
     } catch (error) {
@@ -543,7 +643,13 @@ export class TodoistService {
   }
 
   async completeTask(taskId: string): Promise<ActionResult> {
-    await this.request<void>(`/tasks/${encodeURIComponent(String(taskId))}/close`, { method: "POST" });
+    // Not resent after a 5xx: closing a recurring task twice would skip an occurrence.
+    await this.request<void>(`/tasks/${encodeURIComponent(String(taskId))}/close`, { method: "POST", retry: "rate-limit-only" });
+    return { ok: true };
+  }
+
+  async reopenTask(taskId: string): Promise<ActionResult> {
+    await this.request<void>(`/tasks/${encodeURIComponent(String(taskId))}/reopen`, { method: "POST", retry: "always" });
     return { ok: true };
   }
 
@@ -555,20 +661,12 @@ export class TodoistService {
     taskId: string,
     payload: { project_id?: string | null; section_id?: string | null; parent_id?: string | null },
   ) {
-    const response = await requestUrl({
-      url: `${API_BASE}/tasks/${encodeURIComponent(String(taskId))}/move`,
+    const task = await this.request<unknown>(`/tasks/${encodeURIComponent(String(taskId))}/move`, {
       method: "POST",
-      headers: {
-        Authorization: this.authHeader(),
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify(payload),
-      throw: false,
+      body: payload,
+      retry: "always",
     });
-    assertSuccessfulResponse(`/tasks/${String(taskId)}/move`, response.status, response.text);
-    const raw = response.text || "";
-    return raw ? normalizeTask(JSON.parse(raw)) : null;
+    return task ? normalizeTask(task) : null;
   }
 
   async scheduleTask(
@@ -586,7 +684,9 @@ export class TodoistService {
       date = (relative === "tomorrow" ? now.plus({ days: 1 }) : now).toISODate() || undefined;
     }
     if (!date && relative && /^\d{4}-\d{2}-\d{2}$/.test(relative)) date = relative;
-    return this.syncUpdateTask(taskId, date ? { due: rescheduleTaskDue(current.due, date, timezone) } : dueStringOrDate);
+    const due = date ? rescheduleTaskDue(current.due, date, timezone) : undefined;
+    const result = await this.syncUpdateTask(taskId, due ? { due } : dueStringOrDate);
+    return { ...result, due };
   }
 
   async updatePriority(taskId: string, priority: number) {
@@ -594,46 +694,117 @@ export class TodoistService {
   }
 
   async deleteTask(taskId: string) {
-    const response = await requestUrl({
-      url: `${API_BASE}/tasks/${encodeURIComponent(String(taskId))}`,
+    const path = `/tasks/${encodeURIComponent(String(taskId))}`;
+    return this.send(path, {
+      url: toTodoistUrl(path),
       method: "DELETE",
-      headers: {
-        Authorization: this.authHeader(),
-      },
-      throw: false,
-    });
-    assertSuccessfulResponse(`/tasks/${String(taskId)}`, response.status, response.text);
-    return response;
+      headers: { Authorization: this.authHeader() },
+    }, "rate-limit-only");
   }
 
   async postRestTask(taskId: string, body: Record<string, unknown>) {
-    const response = await requestUrl({
-      url: `${API_BASE}/tasks/${encodeURIComponent(String(taskId))}`,
+    const path = `/tasks/${encodeURIComponent(String(taskId))}`;
+    return this.send(path, {
+      url: toTodoistUrl(path),
       method: "POST",
-      headers: {
-        Authorization: this.authHeader(),
-        "Content-Type": "application/json",
-      },
+      headers: { Authorization: this.authHeader(), "Content-Type": "application/json" },
       body: JSON.stringify(toRestTaskPayload(body)),
-      throw: false,
+    }, "always");
+  }
+
+  /**
+   * The one place requests are sent. Requests never throw on HTTP status
+   * (`throw: false`); non-2xx becomes TodoistRequestError. Adds a timeout,
+   * retries with backoff (honouring Todoist's retry_after), a cooldown after
+   * rate limiting, and shares identical in-flight GETs.
+   */
+  private send(endpoint: string, params: RequestUrlParam, retry: RetryMode): Promise<RequestUrlResponse> {
+    const shareKey = (params.method || "GET") === "GET" ? `${params.url}\n${String(params.headers?.Authorization ?? "")}` : null;
+    if (shareKey) {
+      const existing = this.inflight.get(shareKey);
+      if (existing) return existing;
+    }
+
+    const run = (async () => {
+      for (let attempt = 0; ; attempt += 1) {
+        const now = this.now();
+        if (now < this.cooldownUntil) {
+          const seconds = Math.ceil((this.cooldownUntil - now) / 1000);
+          throw new TodoistRequestError(endpoint, 429, JSON.stringify({
+            error: "Rate limited; waiting before retrying",
+            error_tag: "LIMITS_REACHED",
+            error_extra: { retry_after: seconds },
+          }));
+        }
+
+        let response: RequestUrlResponse;
+        try {
+          response = await this.withTimeout(requestUrl({ ...params, throw: false }), endpoint);
+        } catch (error) {
+          // Network failure: one quick retry for safe requests, never after a timeout.
+          if (retry === "always" && attempt === 0 && !(error instanceof TodoistTimeoutError)) {
+            await this.sleep(800);
+            continue;
+          }
+          throw error;
+        }
+
+        if (response.status >= 200 && response.status < 300) return response;
+        const error = new TodoistRequestError(endpoint, response.status, response.text);
+        const retryable = error.status === 429 || (error.status >= 500 && retry === "always");
+        const wait = error.retryAfter !== undefined
+          ? error.retryAfter * 1000
+          : 1000 * 3 ** attempt + Math.floor(Math.random() * 250);
+        if (!retryable || attempt >= MAX_RETRIES || wait > MAX_RETRY_WAIT_MS) {
+          if (error.status === 429) {
+            this.cooldownUntil = this.now() + Math.max(wait, DEFAULT_RATE_LIMIT_COOLDOWN_MS);
+          }
+          throw error;
+        }
+        await this.sleep(wait);
+      }
+    })();
+
+    if (shareKey) {
+      this.inflight.set(shareKey, run);
+      const clear = () => {
+        if (this.inflight.get(shareKey) === run) this.inflight.delete(shareKey);
+      };
+      run.then(clear, clear);
+    }
+    return run;
+  }
+
+  private withTimeout<T>(promise: Promise<T>, endpoint: string): Promise<T> {
+    const timeoutMs = this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    let timer: number | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = startTimer(() => reject(new TodoistTimeoutError(endpoint, timeoutMs)), timeoutMs);
     });
-    assertSuccessfulResponse(`/tasks/${String(taskId)}`, response.status, response.text);
-    return response;
+    return Promise.race([promise, timeout]).finally(() => stopTimer(timer));
+  }
+
+  private sleep(ms: number): Promise<void> {
+    if (this.options.sleep) return this.options.sleep(ms);
+    return delay(ms);
+  }
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
   }
 
   private async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const response = await requestUrl({
+    const method = options.method || "GET";
+    const response = await this.send(path, {
       url: toTodoistUrl(path, options.query),
-      method: options.method || "GET",
+      method,
       headers: {
         Authorization: this.authHeader(),
         Accept: "application/json",
         ...(options.body ? { "Content-Type": "application/json" } : {}),
       },
       body: options.body ? JSON.stringify(options.body) : undefined,
-      throw: false,
-    });
-    assertSuccessfulResponse(path, response.status, response.text);
+    }, options.retry ?? (method === "GET" ? "always" : "rate-limit-only"));
     const raw = response.text || "";
     return raw ? JSON.parse(raw) as T : undefined as T;
   }
@@ -645,7 +816,7 @@ export class TodoistService {
     do {
       const query: RequestOptions["query"] = {
         ...options.query,
-        limit: options.query?.limit ?? 200,
+        limit: options.query?.limit ?? MAX_PAGE_SIZE,
         cursor,
       };
       const response: PaginatedResponse<T> | T[] = await this.request<PaginatedResponse<T> | T[]>(path, {
@@ -695,7 +866,8 @@ export class TodoistService {
   }
 
   private async syncCommand(command: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const response = await requestUrl({
+    // The command uuid makes resending safe: Todoist applies each uuid once.
+    const response = await this.send("/sync", {
       url: `${API_BASE}/sync`,
       method: "POST",
       headers: {
@@ -706,9 +878,7 @@ export class TodoistService {
       body: new URLSearchParams({
         commands: JSON.stringify([command]),
       }).toString(),
-      throw: false,
-    });
-    assertSuccessfulResponse("/sync", response.status, response.text);
+    }, "always");
     const raw = response.text || "";
     return raw ? asRecord(JSON.parse(raw)) : {};
   }
