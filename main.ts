@@ -1385,10 +1385,14 @@ export default class TodoistBoardPlugin extends Plugin {
             handler as (event: DocumentEventMap[keyof DocumentEventMap]) => void,
             options,
           ),
-          findRow: (event) => (event.target as HTMLElement | null)?.closest?.<HTMLElement>(
+          findRow: (target) => (target as HTMLElement | null)?.closest?.<HTMLElement>(
             ".todoist-board .task[data-task-id]:not(.non-task-note)",
           ) ?? null,
           createMenuEvent: (x, y) => new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y }),
+          // After the gesture's trailing touch/pointer events, so none of them closes the menu.
+          schedule: (callback) => {
+            window.setTimeout(callback, 30);
+          },
         });
       }
       // Mobile can kill a backgrounded app without unloading plugins: write batched cache changes first.
