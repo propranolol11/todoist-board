@@ -7819,3 +7819,93 @@ body.theme-dark .sort-btn {
   display: inline-flex;
   flex: 0 0 auto;
 }
+
+/* ========== Task sheet: compact layout ========== */
+/* Obsidian's header row (hidden title + its ×) took a whole line. Our × sits on
+   the title line instead; Cancel stays in the footer. */
+.modal-container.todoist-task-sheet-modal .modal > .modal-header,
+.modal-container.todoist-task-sheet-modal .modal > .modal-close-button,
+.modal-container.todoist-task-sheet-modal .modal .modal-header .modal-close-button {
+  display: none;
+}
+
+.todoist-task-sheet-modal .taskmodal-title-row {
+  align-items: center;
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+}
+
+.todoist-task-sheet-modal .taskmodal-title-row .taskmodal-title-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-right: 0;
+}
+
+.todoist-task-sheet-modal .taskmodal-close {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  flex: 0 0 auto;
+  height: 30px;
+  justify-content: center;
+  margin: 0 -6px 0 0;
+  padding: 0;
+  width: 30px;
+}
+
+.todoist-task-sheet-modal .taskmodal-close:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.todoist-task-sheet-modal .taskmodal-close svg {
+  height: 18px;
+  width: 18px;
+}
+
+.todoist-task-sheet-modal .taskmodal-wrapper {
+  padding-top: 14px;
+}
+
+.todoist-task-sheet-modal .taskmodal-chip-row {
+  padding: 8px 0 12px;
+}
+
+.todoist-task-sheet-modal .taskmodal-footer-row {
+  min-height: 44px;
+  padding-bottom: 8px;
+  padding-top: 8px;
+}
+
+@media only screen and (max-width: 600px) {
+  .todoist-task-sheet-modal .taskmodal-wrapper,
+  .todoist-task-sheet-modal.is-keyboard-open .taskmodal-wrapper {
+    padding-top: 10px;
+  }
+
+  .todoist-task-sheet-modal .taskmodal-title-row .taskmodal-title-input {
+    padding-right: 0;
+  }
+
+  .todoist-task-sheet-modal .taskmodal-close {
+    height: 32px;
+    width: 32px;
+  }
+
+  .todoist-task-sheet-modal .taskmodal-chip-row {
+    padding: 6px 0 8px;
+  }
+
+  .todoist-task-sheet-modal .taskmodal-footer-row {
+    min-height: 44px;
+    padding-top: 6px;
+    /* keep clear of the iPhone home indicator */
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+}

@@ -1,5 +1,5 @@
 import { App, Menu, Modal, Platform, setIcon } from "obsidian";
-import { dateShortcuts, formatChipDate, repeatPresets } from "../task-dates";
+import { dateShortcuts, formatChipDate, isAutoFilledToday, repeatPresets } from "../task-dates";
 import { buildProjectChoices } from "../project-choices";
 import { ProjectPickerModal } from "./project-picker";
 import { LabelPickerModal } from "./label-picker";
@@ -317,8 +317,41 @@ export class TaskSheetModal extends Modal {
       input.value = value;
       sync();
     };
-    input.addEventListener("change", sync);
-    input.addEventListener("input", sync);
+    if (nativeTap) {
+      // iOS fills an empty date field with today as soon as its picker opens.
+      // Undo that, so nothing is chosen until the user actually picks a day;
+      // dismissing the picker without picking leaves the field empty.
+      let openedAt = 0;
+      let openedEmpty = false;
+      let picked = false;
+      input.addEventListener("focus", () => {
+        openedAt = Date.now();
+        openedEmpty = !input.value;
+        picked = false;
+      });
+      const onPickerValue = () => {
+        const autoFilled = isAutoFilledToday({
+          openedEmpty,
+          picked,
+          value: input.value,
+          msSinceOpen: Date.now() - openedAt,
+        });
+        if (autoFilled) input.value = "";
+        else if (openedAt) picked = true;
+        sync();
+      };
+      input.addEventListener("input", onPickerValue);
+      input.addEventListener("change", onPickerValue);
+      input.addEventListener("blur", () => {
+        if (openedEmpty && !picked) input.value = "";
+        openedAt = 0;
+        openedEmpty = false;
+        sync();
+      });
+    } else {
+      input.addEventListener("change", sync);
+      input.addEventListener("input", sync);
+    }
 
     if (!nativeTap) this.keepKeyboardOnPointerDown(clear);
     clear.addEventListener("click", (event) => {
@@ -536,11 +569,24 @@ export class TaskSheetModal extends Modal {
       return "#e44332";
     };
 
-    const titleField = wrapper.createDiv({ cls: "taskmodal-title-field" });
+    const titleField = wrapper.createDiv({ cls: "taskmodal-title-field taskmodal-title-row" });
     const titleInput = titleField.createEl("input", {
       cls: "taskmodal-title-input",
       type: "text",
       value: editableLinks(fields.title ?? ""),
+    });
+    // Close sits on the title line; Obsidian's own header row (an empty line with
+    // just its ×) is hidden for this modal to keep the sheet compact.
+    const closeButton = titleField.createEl("button", {
+      cls: "taskmodal-close clickable-icon",
+      type: "button",
+      attr: { "aria-label": "Close" },
+    });
+    setIcon(closeButton, "x");
+    closeButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.close();
     });
     titleInput.placeholder = "Task name";
     this.titleInput = titleInput;

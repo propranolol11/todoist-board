@@ -194,3 +194,22 @@ export function repeatPresets(baseDate: string, now = new Date()): RepeatPreset[
     { label: `Every year on ${month} ${day}`, value: `every ${month.toLowerCase()} ${day}` },
   ];
 }
+
+/**
+ * iOS fills an empty date field with today the moment its picker opens.
+ * True when a value is that automatic fill rather than a day the user picked:
+ * the field was empty, nothing was picked yet, the value is today, and it
+ * arrived right after opening.
+ */
+export function isAutoFilledToday(state: {
+  openedEmpty: boolean;
+  picked: boolean;
+  value: string;
+  msSinceOpen: number;
+  now?: Date;
+}): boolean {
+  return state.openedEmpty
+    && !state.picked
+    && state.value === localDateValue(state.now ?? new Date())
+    && state.msSinceOpen < 700;
+}
