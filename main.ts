@@ -1983,10 +1983,8 @@ export default class TodoistBoardPlugin extends Plugin {
       filterBar.appendChild(filterRow);
     });
 
-    // Add queue and settings/refresh buttons
-    const queueWrapper = this.createQueueButton(listWrapper);
-    const settingsRefreshWrapper = this.createSettingsRefreshButtons(container, source, ctx, apiKey);
-    // filterBar.appendChild(queueWrapper); // Move queueWrapper out of filterBar
+    // Queue mode lives in the menu, so the toolbar fits narrow phone sidebars.
+    const settingsRefreshWrapper = this.createSettingsRefreshButtons(container, source, ctx, apiKey, listWrapper);
 
     // --- Wrap the filterBar with filterWrapper ---
     filterWrapper.appendChild(filterBar);
@@ -2005,17 +2003,12 @@ export default class TodoistBoardPlugin extends Plugin {
       this.openSortMenu(container, sortBtn);
     };
 
-
-    // Set queue icon color to black
-    const queueBtn = queueWrapper.querySelector(".queue-btn");
-    if (queueBtn) {
-      // (queueBtn as HTMLElement).style.color = "black";
-    }
+    const actionsWrapper = activeDocument.adoptNode(createDiv({ cls: "toolbar-actions" }));
+    actionsWrapper.appendChild(sortBtn);
+    actionsWrapper.appendChild(settingsRefreshWrapper);
 
     toolbar.appendChild(filterWrapper);
-    toolbar.appendChild(queueWrapper);
-    toolbar.appendChild(sortBtn);
-    toolbar.appendChild(settingsRefreshWrapper);
+    toolbar.appendChild(actionsWrapper);
   }
   // ======================= ✏️ Async Edit Modal (instant open, lazy hydrate) =======================
   /**
@@ -2443,24 +2436,13 @@ export default class TodoistBoardPlugin extends Plugin {
     return button;
   }
 
-  private createQueueButton(listWrapper: HTMLElement) {
-    let queueActive = false;
-    const queueBtn = this.createToolbarButton("focus", "Queue tasks", ["queue-btn"]);
-    queueBtn.setAttribute("aria-pressed", "false");
-    queueBtn.onclick = () => {
-      queueActive = !queueActive;
-      queueBtn.setAttribute("aria-pressed", String(queueActive));
-      this.updateQueueView(queueActive, listWrapper);
-    };
-
-    const queueWrapper = activeDocument.adoptNode(createDiv());
-    queueWrapper.className = "queue-wrapper";
-    queueWrapper.appendChild(queueBtn);
-
-    return queueWrapper;
-  }
-
-  private createSettingsRefreshButtons(container: HTMLElement, source: string, ctx: RenderContext, apiKey: string) {
+  private createSettingsRefreshButtons(
+    container: HTMLElement,
+    source: string,
+    ctx: RenderContext,
+    apiKey: string,
+    listWrapper: HTMLElement,
+  ) {
     // The dropdown lives on <body> to escape clipping, so it outlives the board's
     // DOM. Drop the previous one for this board (and any for closed boards).
     this.disposeToolbarMenus(container);
@@ -2598,6 +2580,28 @@ export default class TodoistBoardPlugin extends Plugin {
     };
 
     menuDropdown.appendChild(compactOption);
+
+    // Queue mode: dim every task but the first, to work through the list one at a time.
+    let queueActive = false;
+    const queueOption = activeDocument.adoptNode(createDiv());
+    queueOption.className = "menu-dropdown-item";
+    queueOption.setAttribute("role", "menuitemcheckbox");
+    const queueIcon = activeDocument.adoptNode(createSpan());
+    setIcon(queueIcon, "focus");
+    queueIcon.addClass("toolbar-icon");
+    const setQueueLabel = () => {
+      queueOption.textContent = queueActive ? "Exit queue mode" : "Queue mode";
+      queueOption.prepend(queueIcon);
+      queueOption.setAttribute("aria-checked", String(queueActive));
+    };
+    setQueueLabel();
+    queueOption.onclick = () => {
+      queueActive = !queueActive;
+      this.updateQueueView(queueActive, listWrapper);
+      setQueueLabel();
+      closeMenu();
+    };
+    menuDropdown.appendChild(queueOption);
 
     // Wrap menuDropdown in a menu-dropdown-wrapper to prevent clipping ---
     const menuDropdownWrapper = activeDocument.adoptNode(createDiv());

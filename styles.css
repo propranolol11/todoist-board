@@ -89,7 +89,11 @@
   font-size: 0.85rem;
   overflow-x: auto;
   overflow-y: hidden;
-  min-width: min-content;
+  /* Never wider than the pane: the filter bar scrolls on its own instead of
+     the whole sidebar scrolling sideways on narrow phones. */
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   flex-wrap: nowrap;
   touch-action: pan-y;
   transform: translate3d(0, 0, 0);
@@ -336,18 +340,19 @@ body.theme-dark .filter-row.selected .filter-icon>svg {
   font-weight: 700;
 }
 
-.queue-wrapper {
+.toolbar-actions {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
   margin-left: 0.5em;
   padding-left: 0.5em;
-  width: 48px;
   position: relative;
   border-left: 1px solid rgba(0, 0, 0, 0.08);
 }
 
-body.theme-dark .queue-wrapper {
+body.theme-dark .toolbar-actions {
   border-left: 1px solid rgba(255, 255, 255, 0.1);
 }
 
@@ -1522,10 +1527,6 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.1);
 }
 
-.settings-action-row {
-  margin-top: 12px;
-}
-
 .settings-action-btn {
   margin-right: 12px;
   padding: 8px 16px;
@@ -1708,7 +1709,6 @@ body.theme-dark .task-drag-layer .task-drag-preview {
 }
 
 @keyframes todoist-board-pulse-urgent {
-
   0%,
   100% {
     opacity: 0.9;
@@ -1813,7 +1813,6 @@ body.theme-dark .task-drag-layer .task-drag-preview {
 }
 
 @media only screen and (max-width: 768px) {
-
   .markdown-preview-view .cm-preview-code-block.cm-embed-block.cm-lang-todoist-board,
   .markdown-source-view.mod-cm6 .block-language-todoist-board.todoist-board,
   .markdown-rendered .block-language-todoist-board.todoist-board,
@@ -1856,7 +1855,6 @@ body.theme-dark .task-drag-layer .task-drag-preview {
 
 /* ========== Accessibility & Motion ========== */
 @media (prefers-reduced-motion: reduce) {
-
   /* Never shorten Obsidian's folder expansion transitions or animations. */
   :is(.todoist-board, .todoist-board-menu-wrapper, .todoist-board-settings-tab,
       .todoist-settings-modal, .todoist-edit-task-modal, .todoist-confirm-modal),
@@ -1994,10 +1992,6 @@ body.drag-disable {
 
 /* --- Icon grid for settings --- */
 /* Icon picker trigger and popup */
-.icon-trigger {
-  position: relative;
-  box-sizing: border-box;
-}
 
 /* --- Icon grid for settings --- */
 /* --- Improved Icon Picker Grid Layout --- */
@@ -2059,13 +2053,6 @@ input.icon-color-picker {
 }
 
 /* --- Settings save row spacing --- */
-.settings-save-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: flex-start;
-  margin-top: 12px;
-}
 
 /* --- Icon button style --- */
 .icon-color-swatch {
@@ -2212,7 +2199,6 @@ body.theme-dark .non-task-note {
 }
 
 .mini-toolbar .date-btn {
-
   border-radius: 6px;
   padding: 4px 10px;
   font-weight: 500;
@@ -2454,14 +2440,6 @@ body.theme-dark .todoist-board .selected-task .chin-inner button.chin-btn:hover 
 }
 
 /* ========== Always show trash/delete SVG icon in settings modal ========== */
-.settings-filter-table .icon-button svg {
-  width: 16px;
-  height: 16px;
-  fill: none;
-  display: inline-block;
-  opacity: 1;
-  visibility: visible;
-}
 
 /* ========== Filter Badge Z-Index Fix ========== */
 .filter-badge span:not(.filter-badge-bg),
@@ -2478,37 +2456,8 @@ body.theme-dark .todoist-board .selected-task .chin-inner button.chin-btn:hover 
 }
 
 /* --- Settings filter table styling --- */
-.settings-filter-table th,
-.settings-filter-table td {
-  padding: 2px 3px;
-  vertical-align: middle;
-}
-
-.settings-filter-table input[type="text"] {
-  padding: 3px 5px;
-  font-size: 0.85em;
-}
-
-.settings-filter-table td:nth-child(4) {
-  text-align: center;
-  vertical-align: middle;
-}
-
-.settings-filter-table input[type="radio"] {
-  transform: scale(1.3);
-  margin: 0;
-}
-
-.settings-filter-table button {
-  padding: 4px 8px;
-  font-size: 1em;
-  cursor: pointer;
-}
 
 /* Constrain the width of the Title column in the settings filter table */
-.settings-filter-table td:nth-child(2) input[type="text"] {
-  max-width: 160px;
-}
 
 /* --- Icon dropdown styling --- */
 .icon-dropdown {
@@ -3286,7 +3235,6 @@ body.theme-dark .todoist-edit-task-modal .taskmodal-label-checkbox {
 }
 
 @media only screen and (max-width: 600px) {
-
   /* 2. Anchor the modal itself to the bottom of that container */
   body>div.modal-container.todoist-edit-task-modal.mod-dim>div.modal {
     position: absolute;
@@ -3393,18 +3341,6 @@ div.block-language-todoist-board.todoist-board>div.list-toolbar {
 }
 
 /* Scope modal width and padding only to plugin settings modal */
-.modal-container.todoist-settings-modal>.modal {
-  width: 640px;
-  padding: 1.5rem;
-  box-sizing: border-box;
-}
-
-@media (max-width: 600px) {
-  .modal-container.todoist-settings-modal>.modal {
-    width: 100%;
-    padding: 0;
-  }
-}
 
 /* compact 3-line layout used for ALL tasks */
 .todoist-board .task .task-when,
@@ -3683,19 +3619,6 @@ body.tb-scroll-lock {
   /* top/left set dynamically */
 }
 
-.icon-trigger {
-  cursor: pointer;
-  font-size: 1.6em;
-  border: 1px solid #ccc;
-  border-radius: 6px;
-  width: 36px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-}
-
 .icon-picker-wrapper {
   max-height: 160px;
   overflow-y: auto;
@@ -3743,11 +3666,6 @@ body.tb-scroll-lock {
   cursor: pointer;
 }
 
-.clear-cache-btn {
-  padding: 6px 6px;
-  margin-top: 4px;
-}
-
 .sync-indicator {
   position: absolute;
   bottom: 4px;
@@ -3779,239 +3697,267 @@ body.tb-scroll-lock {
   --settings-field-bg: var(--background-primary);
 }
 
-.todoist-settings-modal .modal {
-  border-radius: 18px;
-  max-width: calc(100vw - 48px);
-  width: min(760px, calc(100vw - 48px));
+.modal-container.todoist-settings-modal > .modal {
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 24px));
+  max-height: min(86dvh, 820px);
 }
 
-.todoist-settings-modal .modal-title {
-  font-size: 1.35rem;
-  font-weight: 700;
-  letter-spacing: 0;
-}
-
-.todoist-settings-modal .modal-content {
-  overflow-x: hidden;
-  overflow-y: visible;
-  padding-bottom: 6px;
-}
-
-.todoist-settings-modal .settings-filter-table {
-  border-collapse: separate;
-  border-spacing: 0 10px;
-  display: block;
-  table-layout: fixed;
-  width: 100%;
-}
-
-.todoist-settings-modal .settings-filter-table thead {
-  display: none;
-}
-
-.todoist-settings-modal .settings-filter-table tbody {
+.todoist-settings-modal .tb-fe {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
-.todoist-settings-modal .settings-filter-table tr {
-  align-items: start;
+.todoist-settings-modal .tb-fe-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small, 0.85rem);
+  line-height: 1.4;
+}
+
+.todoist-settings-modal .tb-fe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.todoist-settings-modal .tb-fe-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
   background: var(--settings-row-bg);
   border: 1px solid var(--settings-row-border);
-  border-radius: 10px;
-  display: grid;
-  gap: 8px 10px;
-  grid-template-columns: 46px minmax(118px, 0.75fr) minmax(200px, 1.25fr) auto auto auto;
-  padding: 10px;
-  position: relative;
-  width: 100%;
+  border-radius: 12px;
 }
 
-.todoist-settings-modal .settings-filter-table th,
-.todoist-settings-modal .settings-filter-table td {
+.todoist-settings-modal .tb-fe-card.is-dragging {
+  opacity: 0.5;
+}
+
+.todoist-settings-modal .tb-fe-card.is-drag-over {
+  border-color: var(--todoist-red);
+}
+
+.todoist-settings-modal .tb-fe-card-top {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 0;
-  position: relative;
-  vertical-align: unset;
-}
-
-.todoist-settings-modal .settings-filter-table td:nth-child(1)::before,
-.todoist-settings-modal .settings-filter-table td:nth-child(2)::before,
-.todoist-settings-modal .settings-filter-table td:nth-child(3)::before,
-.todoist-settings-modal .settings-filter-table td:nth-child(4)::before,
-.todoist-settings-modal .settings-filter-table td:nth-child(5)::before,
-.todoist-settings-modal .settings-filter-table td:nth-child(6)::before {
-  color: var(--text-muted);
-  font-size: 0.68rem;
-  font-weight: 650;
-  letter-spacing: 0;
-  line-height: 1;
-}
-
-.todoist-settings-modal .settings-filter-table td:nth-child(4)::before,
-.todoist-settings-modal .settings-filter-table td:nth-child(5)::before,
-.todoist-settings-modal .settings-filter-table td:nth-child(6)::before {
-  display: none;
-}
-
-.todoist-settings-modal .settings-filter-table td:nth-child(1)::before {
-  content: "Icon";
-}
-
-.todoist-settings-modal .settings-filter-table td:nth-child(2)::before {
-  content: "Title";
-}
-
-.todoist-settings-modal .settings-filter-table td:nth-child(3)::before {
-  content: "Todoist filter";
-}
-
-.todoist-settings-modal .settings-filter-table td:nth-child(4)::before {
-  content: "Default";
-}
-
-.todoist-settings-modal .settings-filter-table td:nth-child(5)::before {
-  content: "Delete";
-}
-
-.todoist-settings-modal .settings-filter-table td:nth-child(6)::before {
-  content: "Order";
-}
-
-.todoist-settings-modal .settings-filter-table input[type="text"] {
-  background: var(--settings-field-bg);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 8px;
-  box-shadow: none;
-  color: var(--text-normal);
-  font-size: 0.9rem;
-  height: 34px;
-  min-width: 0;
-  padding: 0 10px;
-  width: 100%;
-}
-
-.todoist-settings-modal .settings-filter-table input[type="text"]:focus {
-  border-color: var(--todoist-red);
-  box-shadow: 0 0 0 3px rgba(228, 67, 50, 0.12);
-}
-
-.todoist-settings-modal .settings-filter-table td:nth-child(2) input[type="text"] {
-  max-width: none;
-}
-
-.todoist-settings-modal .settings-filter-table input[type="radio"] {
-  accent-color: var(--todoist-red);
-  height: 20px;
-  margin: 21px auto 0;
-  transform: none;
-  width: 20px;
-}
-
-.todoist-settings-modal .icon-trigger {
-  background: var(--settings-field-bg);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 10px;
-  box-shadow: none;
-  color: var(--text-normal);
-  height: 34px;
-  width: 40px;
-}
-
-.todoist-settings-modal .icon-trigger:hover {
-  background: var(--background-modifier-hover);
-  border-color: var(--todoist-red);
-}
-
-.todoist-settings-modal .settings-filter-table button,
-.todoist-settings-modal .settings-save-row button,
-.todoist-settings-modal .settings-action-row button {
   align-items: center;
-  border-radius: 8px;
-  display: inline-flex;
-  font-size: 0.9rem;
-  font-weight: 600;
-  gap: 7px;
-  height: 36px;
-  justify-content: center;
-  padding: 0 12px;
+  gap: 8px;
+  min-width: 0;
 }
 
-.todoist-settings-modal .settings-filter-table .icon-button,
-.todoist-settings-modal .settings-reorder-btn {
+.todoist-settings-modal .tb-fe-icon-cell {
+  flex: 0 0 auto;
+  position: relative;
+}
+
+.todoist-settings-modal :is(.tb-fe-icon, .tb-fe-delete, .tb-fe-handle) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 8px;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.todoist-settings-modal .tb-fe-icon {
   background: var(--settings-field-bg);
   border: 1px solid var(--background-modifier-border);
-  box-shadow: none;
-  color: var(--text-muted);
-  height: 34px;
-  padding: 0;
-  width: 34px;
+  color: var(--filter-icon-color, var(--text-normal));
 }
 
-.todoist-settings-modal .settings-filter-table .icon-button:hover {
+.todoist-settings-modal .tb-fe-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.todoist-settings-modal :is(.tb-fe-delete, .tb-fe-handle) {
+  background: transparent;
+  border: 0;
+  color: var(--text-faint);
+}
+
+.todoist-settings-modal :is(.tb-fe-delete, .tb-fe-handle) svg {
+  width: 16px;
+  height: 16px;
+}
+
+.todoist-settings-modal .tb-fe-handle {
+  width: 20px;
+  cursor: grab;
+}
+
+.todoist-settings-modal .tb-fe-delete:not(:disabled):hover {
   background: rgba(228, 67, 50, 0.1);
-  border-color: rgba(228, 67, 50, 0.3);
   color: var(--todoist-red);
 }
 
-.todoist-settings-modal .settings-filter-table td:nth-child(6) {
-  display: grid;
-  gap: 4px;
-  grid-template-columns: 30px;
+.todoist-settings-modal .tb-fe-delete:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
-.todoist-settings-modal .settings-filter-table td:nth-child(6)::before {
-  grid-column: 1 / -1;
+.todoist-settings-modal :is(.tb-fe-title, .tb-fe-query) {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  background: var(--settings-field-bg);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: var(--font-ui-medium, 0.95rem);
 }
 
-.todoist-settings-modal .settings-reorder-btn:hover {
+.todoist-settings-modal .tb-fe-title {
+  flex: 1 1 auto;
+  font-weight: 600;
+}
+
+.todoist-settings-modal .tb-fe-query {
+  width: 100%;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-small, 0.85rem);
+  color: var(--text-muted);
+}
+
+.todoist-settings-modal :is(.tb-fe-title, .tb-fe-query):focus {
+  border-color: var(--todoist-red);
+  box-shadow: 0 0 0 3px rgba(228, 67, 50, 0.12);
+  color: var(--text-normal);
+}
+
+/* "Default" is a pill: muted until chosen. The radio stays for keyboard and screen readers. */
+.todoist-settings-modal .tb-fe-default {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 999px;
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller, 0.75rem);
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.todoist-settings-modal .tb-fe-default input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.todoist-settings-modal .tb-fe-default:has(input:checked) {
+  background: rgba(228, 67, 50, 0.12);
+  border-color: transparent;
+  color: var(--todoist-red);
+}
+
+.todoist-settings-modal .tb-fe-default:has(input:focus-visible) {
+  outline: 2px solid var(--todoist-red);
+  outline-offset: 2px;
+}
+
+.todoist-settings-modal :is(.tb-fe-add, .tb-fe-clear, .tb-fe-save) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  box-shadow: none;
+  font-size: var(--font-ui-medium, 0.95rem);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.todoist-settings-modal .tb-fe-btn-icon {
+  display: inline-flex;
+}
+
+.todoist-settings-modal .tb-fe-btn-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.todoist-settings-modal .tb-fe-add {
+  width: 100%;
+  background: transparent;
+  border: 1px dashed var(--background-modifier-border-hover, var(--background-modifier-border));
+  color: var(--text-muted);
+}
+
+.todoist-settings-modal .tb-fe-add:hover {
+  border-color: var(--todoist-red);
+  color: var(--todoist-red);
+}
+
+/* Stays in view while the list scrolls. */
+.todoist-settings-modal .tb-fe-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+  padding: 12px 0 2px;
+  background: var(--modal-background, var(--background-primary));
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.todoist-settings-modal .tb-fe-clear {
+  padding: 0 10px;
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.todoist-settings-modal .tb-fe-clear:hover {
   background: var(--background-modifier-hover);
   color: var(--text-normal);
 }
 
-.todoist-settings-modal .settings-reorder-btn {
-  height: 16px;
-  min-height: 0;
-  width: 30px;
-}
-
-.todoist-settings-modal .settings-reorder-btn svg {
-  height: 13px;
-  width: 13px;
-}
-
-.todoist-settings-modal .settings-action-row,
-.todoist-settings-modal .settings-save-row {
-  display: flex;
-  gap: 10px;
-  margin-top: 14px;
-}
-
-.todoist-settings-modal .settings-add-filter-btn,
-.todoist-settings-modal .settings-save-btn {
+.todoist-settings-modal .tb-fe-save {
+  min-width: 120px;
   background: var(--todoist-red);
   border: 1px solid var(--todoist-red);
   color: white;
 }
 
-.todoist-settings-modal .settings-add-filter-btn:hover,
-.todoist-settings-modal .settings-save-btn:hover {
+.todoist-settings-modal .tb-fe-save:hover {
   background: #d83b2c;
   border-color: #d83b2c;
 }
 
-.todoist-settings-modal .clear-cache-btn {
-  background: transparent;
-  border: 1px solid var(--background-modifier-border);
-  color: var(--text-muted);
+/* Touch screens can't drag with HTML5 drag-and-drop, so the handle only shows with a mouse. */
+@media (pointer: coarse) {
+  .todoist-settings-modal .tb-fe-handle {
+    display: none;
+  }
 }
 
-.todoist-settings-modal .clear-cache-btn:hover {
-  background: var(--background-modifier-hover);
-  color: var(--text-normal);
+@media (max-width: 480px) {
+  .todoist-settings-modal .tb-fe-save {
+    flex: 1 1 auto;
+  }
 }
 
 /* ========== Context Menu Settings Preview ========== */
@@ -4587,7 +4533,7 @@ body.tb-scroll-lock {
   color: var(--filter-icon-color, var(--todoist-red));
 }
 
-.todoist-settings-modal .icon-trigger svg,
+.todoist-settings-modal .tb-fe-icon svg,
 .todoist-settings-modal .icon-picker-wrapper .icon-grid-btn.selected svg {
   color: var(--filter-icon-color, currentColor);
   stroke: currentColor;
@@ -4646,354 +4592,7 @@ body.tb-scroll-lock {
   border-color: #d83b2c;
 }
 
-/* ========== Settings Filter Editor v2 ========== */
-.todoist-settings-modal .settings-filter-table thead {
-  display: block;
-  margin-bottom: 6px;
-}
-
-.todoist-settings-modal .settings-filter-table thead tr {
-  align-items: center;
-  background: transparent;
-  border: none;
-  border-radius: 0;
-  display: grid;
-  gap: 10px;
-  grid-template-columns: 28px 48px minmax(120px, 0.78fr) minmax(220px, 1.25fr) 76px 38px;
-  padding: 0 10px;
-}
-
-.todoist-settings-modal .settings-filter-table th {
-  color: var(--text-muted);
-  display: block;
-  font-size: 0.72rem;
-  font-weight: 700;
-  line-height: 1;
-  padding: 0;
-}
-
-.todoist-settings-modal .settings-filter-table tbody {
-  gap: 7px;
-}
-
-.todoist-settings-modal .settings-filter-table tbody tr {
-  align-items: center;
-  border-radius: 9px;
-  gap: 10px;
-  grid-template-columns: 28px 48px minmax(120px, 0.78fr) minmax(220px, 1.25fr) 76px 38px;
-  min-height: 58px;
-  padding: 8px 10px;
-}
-
-.todoist-settings-modal .settings-filter-table td::before {
-  display: none;
-}
-
-.todoist-settings-modal .settings-filter-table td {
-  align-items: stretch;
-  justify-content: center;
-  padding-top: 0;
-}
-
-.todoist-settings-modal .settings-filter-table tbody td:nth-child(5),
-.todoist-settings-modal .settings-filter-table tbody td:nth-child(6) {
-  align-items: center;
-  display: flex;
-  padding-top: 0;
-}
-
-.todoist-settings-modal .settings-drag-cell {
-  align-items: center;
-}
-
-.todoist-settings-modal .settings-drag-handle {
-  background: transparent;
-  border: none;
-  box-shadow: none;
-  color: var(--text-faint);
-  cursor: grab;
-  height: 34px;
-  padding: 0;
-  width: 24px;
-}
-
-.todoist-settings-modal .settings-drag-handle:active {
-  cursor: grabbing;
-}
-
-.todoist-settings-modal .settings-drag-handle:hover {
-  color: var(--text-muted);
-}
-
-.todoist-settings-modal .settings-filter-table tr.is-dragging {
-  opacity: 0.55;
-}
-
-.todoist-settings-modal .settings-filter-table tr.is-drag-over {
-  border-color: rgba(228, 67, 50, 0.45);
-  box-shadow: 0 0 0 3px rgba(228, 67, 50, 0.1);
-}
-
-.todoist-settings-modal .settings-filter-table input[type="text"] {
-  height: 34px;
-}
-
-.todoist-settings-modal .settings-default-cell {
-  align-items: center;
-}
-
-.todoist-settings-modal .settings-default-toggle {
-  align-items: center;
-  background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 999px;
-  color: var(--text-faint);
-  cursor: pointer;
-  display: inline-flex;
-  height: 32px;
-  justify-content: center;
-  margin: 0 auto;
-  width: 48px;
-}
-
-.todoist-settings-modal .settings-default-toggle input {
-  appearance: none;
-  height: 0;
-  margin: 0;
-  opacity: 0;
-  position: absolute;
-  width: 0;
-}
-
-.todoist-settings-modal .settings-default-toggle svg {
-  height: 15px;
-  width: 15px;
-}
-
-.todoist-settings-modal .settings-default-toggle:hover {
-  background: var(--background-modifier-hover);
-  color: var(--text-muted);
-}
-
-.todoist-settings-modal .settings-default-toggle.is-checked {
-  background: var(--todoist-red);
-  border-color: var(--todoist-red);
-  color: white;
-}
-
-.todoist-settings-modal .settings-filter-table .icon-button {
-  height: 34px;
-  width: 34px;
-}
-
-@media only screen and (max-width: 760px) {
-  .todoist-settings-modal .settings-filter-table thead {
-    display: none;
-  }
-
-  .todoist-settings-modal .settings-filter-table tbody tr {
-    grid-template-columns: 28px 48px minmax(0, 1fr) 44px;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(4) {
-    grid-column: 2 / -1;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(5),
-  .todoist-settings-modal .settings-filter-table td:nth-child(6) {
-    align-items: center;
-    padding-top: 0;
-  }
-}
-
-/* ========== Settings Filter Editor v3 ========== */
-.modal-container.todoist-settings-modal > .modal {
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 14px;
-  box-shadow: 0 24px 76px rgba(0, 0, 0, 0.2);
-  box-sizing: border-box;
-  padding: 18px 22px 18px;
-  width: min(680px, calc(100vw - 48px));
-}
-
-.todoist-settings-modal .modal-title {
-  color: var(--text-normal);
-  font-size: 1.28rem;
-  font-weight: 750;
-  line-height: 1.16;
-  margin: 0 36px 14px 0;
-}
-
-.todoist-settings-modal .modal-close-button {
-  background: var(--background-secondary);
-  border-radius: 8px;
-  color: var(--text-muted);
-  height: 30px;
-  right: 14px;
-  top: 14px;
-  width: 30px;
-}
-
-.todoist-settings-modal .modal-close-button:hover {
-  background: var(--background-modifier-hover);
-  color: var(--text-normal);
-}
-
-.todoist-settings-modal .modal-content {
-  padding: 0;
-}
-
-.todoist-settings-modal .settings-filter-table {
-  border-spacing: 0;
-  margin: 0;
-}
-
-.todoist-settings-modal .settings-filter-table thead {
-  margin-bottom: 6px;
-}
-
-.todoist-settings-modal .settings-filter-table thead tr,
-.todoist-settings-modal .settings-filter-table tbody tr {
-  gap: 7px;
-  grid-template-columns: 22px 38px minmax(112px, 0.78fr) minmax(190px, 1.3fr) 44px 32px;
-}
-
-.todoist-settings-modal .settings-filter-table thead tr {
-  padding: 0 7px;
-}
-
-.todoist-settings-modal .settings-filter-table th {
-  color: var(--text-muted);
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0;
-}
-
-.todoist-settings-modal .settings-filter-table tbody {
-  gap: 6px;
-}
-
-.todoist-settings-modal .settings-filter-table tbody tr {
-  background: var(--background-secondary);
-  border-color: var(--background-modifier-border);
-  border-radius: 8px;
-  min-height: 48px;
-  padding: 6px;
-}
-
-.todoist-settings-modal .settings-filter-table tbody tr:hover {
-  background: var(--background-secondary-alt);
-}
-
-.todoist-settings-modal .settings-filter-table td {
-  gap: 0;
-  min-width: 0;
-}
-
-.todoist-settings-modal .settings-filter-table input[type="text"] {
-  background: var(--background-primary);
-  border-radius: 7px;
-  font-size: 0.88rem;
-  height: 32px;
-  padding: 0 10px;
-}
-
-.todoist-settings-modal .settings-filter-table input[type="text"]:focus {
-  border-color: rgba(228, 67, 50, 0.55);
-  box-shadow: 0 0 0 2px rgba(228, 67, 50, 0.11);
-}
-
-.todoist-settings-modal .icon-trigger {
-  align-items: center;
-  border-radius: 8px;
-  display: inline-flex;
-  height: 32px;
-  justify-content: center;
-  width: 36px;
-}
-
-.todoist-settings-modal .icon-trigger svg {
-  height: 18px;
-  width: 18px;
-}
-
-.todoist-settings-modal .settings-drag-handle {
-  height: 32px;
-  width: 22px;
-}
-
-.todoist-settings-modal .settings-drag-handle svg {
-  height: 16px;
-  width: 16px;
-}
-
-.todoist-settings-modal .settings-default-toggle {
-  border-radius: 8px;
-  height: 32px;
-  width: 34px;
-}
-
-.todoist-settings-modal .settings-default-toggle.is-checked {
-  background: var(--todoist-red);
-  border-color: var(--todoist-red);
-  box-shadow: 0 4px 12px rgba(228, 67, 50, 0.22);
-}
-
-.todoist-settings-modal .settings-filter-table .icon-button {
-  border-radius: 8px;
-  height: 32px;
-  width: 32px;
-}
-
-.todoist-settings-modal .settings-filter-table .icon-button:hover {
-  background: rgba(228, 67, 50, 0.1);
-}
-
-.todoist-settings-modal .settings-filter-footer {
-  align-items: center;
-  border-top: 1px solid var(--background-modifier-border);
-  display: flex;
-  gap: 12px;
-  justify-content: space-between;
-  margin-top: 12px;
-  padding-top: 12px;
-}
-
-.todoist-settings-modal .settings-action-row,
-.todoist-settings-modal .settings-save-row {
-  align-items: center;
-  display: flex;
-  gap: 8px;
-  margin: 0;
-}
-
-.todoist-settings-modal .settings-save-row {
-  margin-left: auto;
-}
-
-.todoist-settings-modal .settings-add-filter-btn,
-.todoist-settings-modal .settings-save-btn,
-.todoist-settings-modal .clear-cache-btn {
-  border-radius: 8px;
-  font-size: 0.9rem;
-  font-weight: 650;
-  height: 34px;
-  padding: 0 12px;
-}
-
-.todoist-settings-modal .settings-add-filter-btn svg,
-.todoist-settings-modal .clear-cache-btn svg {
-  height: 16px;
-  width: 16px;
-}
-
-.todoist-settings-modal .settings-save-btn {
-  padding-inline: 16px;
-}
-
-.todoist-settings-modal .clear-cache-btn {
-  background: var(--background-primary);
-}
+/* ========== Filter Editor: icon picker ========== */
 
 .todoist-settings-modal .icon-picker-wrapper.visible {
   border-radius: 10px;
@@ -5030,222 +4629,6 @@ body.tb-scroll-lock {
   z-index: 100000;
 }
 
-@media only screen and (max-width: 760px) {
-  .modal-container.todoist-settings-modal > .modal {
-    border-bottom-left-radius: 0;
-    border-bottom-right-radius: 0;
-    max-height: calc(100dvh - 16px);
-    padding: 14px;
-    width: 100%;
-  }
-
-  .todoist-settings-modal .modal-title {
-    font-size: 1.08rem;
-    margin-bottom: 12px;
-  }
-
-  .todoist-settings-modal .modal-content {
-    overflow-y: auto;
-  }
-
-  .todoist-settings-modal .settings-filter-table tbody tr {
-    gap: 6px;
-    grid-template-columns: 22px 36px minmax(0, 1fr) 34px;
-    min-height: 0;
-    padding: 7px;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(4) {
-    grid-column: 3 / -1;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(5) {
-    grid-column: 4;
-    grid-row: 1;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(6) {
-    grid-column: 4;
-    grid-row: 2;
-  }
-
-  .todoist-settings-modal .settings-filter-footer {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .todoist-settings-modal .settings-action-row,
-  .todoist-settings-modal .settings-save-row {
-    width: 100%;
-  }
-
-  .todoist-settings-modal .settings-save-row {
-    justify-content: flex-end;
-    margin-left: 0;
-  }
-}
-
-@media only screen and (max-width: 700px), (pointer: coarse) {
-  .modal-container.todoist-settings-modal > .modal {
-    border-radius: 12px;
-    max-height: min(82dvh, 760px);
-    padding: 14px 14px 12px;
-    width: calc(100vw - 36px);
-  }
-
-  .todoist-settings-modal .modal-title {
-    font-size: 1.06rem;
-    line-height: 1.16;
-    margin: 8px 44px 12px 0;
-  }
-
-  .todoist-settings-modal .modal-close-button {
-    border-radius: 999px;
-    height: 44px;
-    right: 12px;
-    top: 12px;
-    width: 44px;
-  }
-
-  .todoist-settings-modal .modal-content {
-    max-height: calc(min(82dvh, 760px) - 92px);
-    overflow-x: hidden;
-    overflow-y: auto;
-    padding: 0 2px 2px;
-  }
-
-  .todoist-settings-modal .settings-filter-table {
-    display: block;
-  }
-
-  .todoist-settings-modal .settings-filter-table thead,
-  .todoist-settings-modal .settings-filter-table .settings-drag-cell {
-    display: none;
-  }
-
-  .todoist-settings-modal .settings-filter-table tbody {
-    display: flex;
-    gap: 7px;
-  }
-
-  .todoist-settings-modal .settings-filter-table tbody tr {
-    align-items: center;
-    border-radius: 9px;
-    display: grid;
-    gap: 6px;
-    grid-template-columns: 38px minmax(0, 1fr) 34px 34px;
-    min-height: 0;
-    padding: 7px;
-  }
-
-  .todoist-settings-modal .settings-filter-table td {
-    display: flex;
-    gap: 0;
-    min-width: 0;
-    padding: 0;
-  }
-
-  .todoist-settings-modal .settings-filter-table td::before {
-    display: none;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(2) {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(3) {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(4) {
-    grid-column: 2 / -1;
-    grid-row: 2;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(5) {
-    grid-column: 3;
-    grid-row: 1;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(6) {
-    grid-column: 4;
-    grid-row: 1;
-  }
-
-  .todoist-settings-modal .icon-trigger,
-  .todoist-settings-modal .settings-default-toggle,
-  .todoist-settings-modal .settings-filter-table .icon-button {
-    border-radius: 8px;
-    height: 32px;
-    width: 32px;
-  }
-
-  .todoist-settings-modal .icon-trigger svg,
-  .todoist-settings-modal .settings-default-toggle svg,
-  .todoist-settings-modal .settings-filter-table .icon-button svg {
-    height: 17px;
-    width: 17px;
-  }
-
-  .todoist-settings-modal .settings-filter-table input[type="text"] {
-    border-radius: 8px;
-    font-size: 0.86rem;
-    height: 32px;
-    min-width: 0;
-    padding: 0 9px;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(4) input[type="text"] {
-    font-size: 0.78rem;
-    height: 30px;
-  }
-
-  .todoist-settings-modal .settings-filter-footer {
-    align-items: stretch;
-    display: grid;
-    gap: 8px;
-    grid-template-columns: 1fr;
-    margin-top: 10px;
-    padding-top: 10px;
-  }
-
-  .todoist-settings-modal .settings-action-row,
-  .todoist-settings-modal .settings-save-row {
-    display: flex;
-    gap: 8px;
-    margin: 0;
-    width: 100%;
-  }
-
-  .todoist-settings-modal .settings-save-row {
-    justify-content: stretch;
-  }
-
-  .todoist-settings-modal .settings-add-filter-btn,
-  .todoist-settings-modal .settings-save-btn,
-  .todoist-settings-modal .clear-cache-btn {
-    border-radius: 8px;
-    font-size: 0.86rem;
-    height: 36px;
-    padding: 0 12px;
-  }
-
-  .todoist-settings-modal .settings-add-filter-btn {
-    width: 100%;
-  }
-
-  .todoist-settings-modal .settings-save-btn {
-    flex: 0 0 86px;
-  }
-
-  .todoist-settings-modal .clear-cache-btn {
-    flex: 1 1 auto;
-  }
-}
-
 /* ========== Theme-safe board toolbar controls ========== */
 .todoist-board .inline-toolbar {
   align-items: center;
@@ -5260,7 +4643,7 @@ body.tb-scroll-lock {
   box-shadow: none;
 }
 
-.todoist-board .list-toolbar .queue-wrapper {
+.todoist-board .list-toolbar .toolbar-actions {
   border-left-color: var(--background-modifier-border);
 }
 
@@ -5424,498 +4807,6 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
   transform-origin: center;
 }
 
-/* ========== Settings Filter Editor v4 ========== */
-.modal-container.todoist-settings-modal > .modal {
-  background: var(--modal-background, var(--background-primary));
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 12px;
-  box-shadow: 0 22px 68px rgba(0, 0, 0, 0.22);
-  max-height: min(82vh, 760px);
-  padding: 20px 22px;
-  width: min(760px, calc(100vw - 64px));
-}
-
-.todoist-settings-modal .modal-title {
-  color: var(--text-normal);
-  font-size: 1.18rem;
-  font-weight: 750;
-  line-height: 1.2;
-  margin: 0 42px 16px 0;
-}
-
-.todoist-settings-modal .modal-close-button {
-  background: transparent;
-  border-radius: 8px;
-  color: var(--text-muted);
-  height: 32px;
-  right: 14px;
-  top: 14px;
-  width: 32px;
-}
-
-.todoist-settings-modal .modal-close-button:hover {
-  background: var(--background-modifier-hover);
-  color: var(--text-normal);
-}
-
-.todoist-settings-modal .modal-content {
-  display: grid;
-  gap: 14px;
-  grid-template-rows: minmax(0, 1fr) auto;
-  max-height: calc(min(82vh, 760px) - 74px);
-  overflow: hidden;
-  padding: 0;
-}
-
-.todoist-settings-modal .settings-filter-table {
-  border-collapse: separate;
-  border-spacing: 0;
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  min-height: 0;
-  table-layout: fixed;
-  width: 100%;
-}
-
-.todoist-settings-modal .settings-filter-table thead {
-  display: block;
-}
-
-.todoist-settings-modal .settings-filter-table thead tr,
-.todoist-settings-modal .settings-filter-table tbody tr {
-  align-items: center;
-  display: grid;
-  gap: 10px;
-  grid-template-columns: 30px 48px minmax(130px, 0.78fr) minmax(260px, 1.22fr) 58px 40px;
-}
-
-.todoist-settings-modal .settings-filter-table thead tr {
-  padding: 0 12px;
-}
-
-.todoist-settings-modal .settings-filter-table th {
-  color: var(--text-muted);
-  display: block;
-  font-size: 0.72rem;
-  font-weight: 650;
-  letter-spacing: 0;
-  line-height: 1.2;
-  padding: 0;
-  text-align: left;
-  white-space: nowrap;
-}
-
-.todoist-settings-modal .settings-filter-table th:nth-child(5) {
-  text-align: center;
-}
-
-.todoist-settings-modal .settings-filter-table tbody {
-  display: grid;
-  gap: 8px;
-  max-height: min(48vh, 420px);
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding-right: 4px;
-}
-
-.todoist-settings-modal .settings-filter-table tbody tr {
-  background: var(--background-secondary);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 8px;
-  min-height: 58px;
-  padding: 8px 10px;
-  transition: background-color 120ms ease, border-color 120ms ease;
-}
-
-.todoist-settings-modal .settings-filter-table tbody tr:hover {
-  background: var(--background-secondary-alt);
-  border-color: var(--background-modifier-border-hover, var(--background-modifier-border));
-}
-
-.todoist-settings-modal .settings-filter-table tbody tr.is-dragging {
-  opacity: 0.68;
-}
-
-.todoist-settings-modal .settings-filter-table tbody tr.is-drag-over {
-  border-color: var(--interactive-accent);
-}
-
-.todoist-settings-modal .settings-filter-table td {
-  align-items: center;
-  display: flex;
-  min-width: 0;
-  padding: 0;
-}
-
-.todoist-settings-modal .settings-filter-table td::before {
-  display: none;
-}
-
-.todoist-settings-modal .settings-filter-table input[type="text"] {
-  background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 7px;
-  box-shadow: none;
-  color: var(--text-normal);
-  font-size: 0.88rem;
-  height: 34px;
-  min-width: 0;
-  padding: 0 10px;
-  width: 100%;
-}
-
-.todoist-settings-modal .settings-filter-table input[type="text"]:focus {
-  border-color: rgba(228, 67, 50, 0.6);
-  box-shadow: 0 0 0 2px rgba(228, 67, 50, 0.12);
-}
-
-.todoist-settings-modal .settings-drag-cell {
-  justify-content: center;
-}
-
-.todoist-settings-modal .settings-drag-handle,
-.todoist-settings-modal .icon-trigger,
-.todoist-settings-modal .settings-default-toggle,
-.todoist-settings-modal .settings-filter-table .icon-button {
-  align-items: center;
-  background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 7px;
-  box-shadow: none;
-  color: var(--text-muted);
-  display: inline-flex;
-  flex: 0 0 auto;
-  height: 34px;
-  justify-content: center;
-  min-height: 0;
-  padding: 0;
-  width: 34px;
-}
-
-.todoist-settings-modal .icon-trigger {
-  color: var(--text-normal);
-  width: 40px;
-}
-
-.todoist-settings-modal .settings-drag-handle {
-  cursor: grab;
-  width: 26px;
-}
-
-.todoist-settings-modal .settings-drag-handle:active {
-  cursor: grabbing;
-}
-
-.todoist-settings-modal .settings-drag-handle:hover,
-.todoist-settings-modal .icon-trigger:hover,
-.todoist-settings-modal .settings-default-toggle:hover,
-.todoist-settings-modal .settings-filter-table .icon-button:hover {
-  background: var(--background-modifier-hover);
-  border-color: var(--background-modifier-border-hover, var(--background-modifier-border));
-  color: var(--text-normal);
-}
-
-.todoist-settings-modal .settings-filter-table .icon-button:hover {
-  color: var(--todoist-red);
-}
-
-.todoist-settings-modal .icon-trigger svg,
-.todoist-settings-modal .settings-default-toggle svg,
-.todoist-settings-modal .settings-filter-table .icon-button svg {
-  height: 17px;
-  width: 17px;
-}
-
-.todoist-settings-modal .settings-drag-handle svg {
-  display: block;
-  flex: 0 0 auto;
-  height: 18px;
-  width: 18px;
-}
-
-.todoist-settings-modal .settings-default-cell {
-  justify-content: center;
-}
-
-.todoist-settings-modal .settings-default-toggle,
-.todoist-settings-modal .settings-default-toggle:hover {
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-}
-
-.todoist-settings-modal .settings-default-toggle input[type="radio"] {
-  accent-color: var(--todoist-red);
-  appearance: auto;
-  cursor: pointer;
-  height: 18px;
-  margin: 0;
-  opacity: 1;
-  pointer-events: auto;
-  position: static;
-  transform: none;
-  width: 18px;
-}
-
-.todoist-settings-modal .settings-default-toggle input[type="radio"]::before,
-.todoist-settings-modal .settings-default-toggle input[type="radio"]::after {
-  content: none;
-  display: none;
-}
-
-.todoist-settings-modal .settings-field-label {
-  display: none;
-}
-
-.todoist-settings-modal .settings-filter-footer {
-  align-items: center;
-  border-top: 1px solid var(--background-modifier-border);
-  display: flex;
-  gap: 12px;
-  justify-content: space-between;
-  margin: 0;
-  padding: 14px 0 0;
-}
-
-.todoist-settings-modal .settings-action-row,
-.todoist-settings-modal .settings-save-row {
-  align-items: center;
-  display: flex;
-  gap: 8px;
-  margin: 0;
-  min-width: 0;
-}
-
-.todoist-settings-modal .settings-save-row {
-  justify-content: flex-end;
-  margin-left: auto;
-}
-
-.todoist-settings-modal .settings-add-filter-btn,
-.todoist-settings-modal .settings-save-btn,
-.todoist-settings-modal .clear-cache-btn {
-  align-items: center;
-  border-radius: 8px;
-  box-shadow: none;
-  display: inline-flex;
-  font-size: 0.88rem;
-  font-weight: 650;
-  gap: 7px;
-  height: 36px;
-  justify-content: center;
-  margin: 0;
-  padding: 0 14px;
-  white-space: nowrap;
-}
-
-.todoist-settings-modal .settings-add-filter-btn,
-.todoist-settings-modal .settings-save-btn {
-  background: var(--todoist-red);
-  border: 1px solid var(--todoist-red);
-  color: #fff;
-}
-
-.todoist-settings-modal .settings-add-filter-btn:hover,
-.todoist-settings-modal .settings-save-btn:hover {
-  background: #d83b2c;
-  border-color: #d83b2c;
-}
-
-.todoist-settings-modal .clear-cache-btn {
-  background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
-  color: var(--text-muted);
-}
-
-.todoist-settings-modal .clear-cache-btn:hover {
-  background: var(--background-modifier-hover);
-  color: var(--text-normal);
-}
-
-.todoist-settings-modal .settings-add-filter-btn svg,
-.todoist-settings-modal .clear-cache-btn svg {
-  height: 16px;
-  width: 16px;
-}
-
-@media only screen and (max-width: 760px) {
-  .modal-container.todoist-settings-modal > .modal {
-    border-radius: 12px;
-    max-height: calc(100dvh - 24px);
-    padding: 16px;
-    width: calc(100vw - 32px);
-  }
-
-  .todoist-settings-modal .modal-title {
-    font-size: 1.05rem;
-    margin-bottom: 14px;
-  }
-
-  .todoist-settings-modal .modal-content {
-    max-height: calc(100dvh - 106px);
-  }
-
-  .todoist-settings-modal .settings-filter-table thead {
-    display: none;
-  }
-
-  .todoist-settings-modal .settings-filter-table tbody {
-    max-height: min(58vh, 470px);
-    padding-right: 3px;
-  }
-
-  .todoist-settings-modal .settings-filter-table tbody tr {
-    gap: 7px;
-    grid-template-columns: 28px 40px minmax(0, 1fr) 48px 44px;
-    min-height: 0;
-    padding: 8px;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(1) {
-    grid-column: 1;
-    grid-row: 1 / span 2;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(2) {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(3) {
-    grid-column: 3;
-    grid-row: 1;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(4) {
-    grid-column: 2 / -1;
-    grid-row: 2;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(5) {
-    grid-column: 4;
-    grid-row: 1;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(6) {
-    grid-column: 5;
-    grid-row: 1;
-  }
-
-  .todoist-settings-modal .settings-filter-footer {
-    align-items: stretch;
-    display: grid;
-    gap: 8px;
-    grid-template-columns: 1fr;
-  }
-
-  .todoist-settings-modal .settings-action-row,
-  .todoist-settings-modal .settings-save-row {
-    width: 100%;
-  }
-
-  .todoist-settings-modal .settings-add-filter-btn {
-    width: 100%;
-  }
-
-  .todoist-settings-modal .settings-save-row {
-    justify-content: stretch;
-    margin-left: 0;
-  }
-
-  .todoist-settings-modal .settings-save-btn {
-    flex: 0 0 88px;
-  }
-
-  .todoist-settings-modal .clear-cache-btn {
-    flex: 1 1 auto;
-  }
-}
-
-@media only screen and (max-width: 480px) {
-  .modal-container.todoist-settings-modal > .modal {
-    max-height: calc(100dvh - 12px);
-    padding: 14px;
-    width: calc(100vw - 18px);
-  }
-
-  .todoist-settings-modal .modal-content {
-    max-height: calc(100dvh - 94px);
-  }
-
-  .todoist-settings-modal .settings-filter-table tbody tr {
-    grid-template-columns: 40px minmax(0, 1fr) 48px 44px;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(1) {
-    display: none;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(2) {
-    grid-column: 1;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(3) {
-    grid-column: 2;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(4) {
-    grid-column: 1 / -1;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(5) {
-    grid-column: 3;
-  }
-
-  .todoist-settings-modal .settings-filter-table td:nth-child(6) {
-    grid-column: 4;
-  }
-
-  .todoist-settings-modal .settings-save-row {
-    flex-wrap: wrap;
-  }
-}
-
-@media only screen and (max-width: 760px), (pointer: coarse) {
-  .todoist-settings-modal .settings-filter-table thead {
-    display: none;
-  }
-
-  .todoist-settings-modal .settings-filter-table tbody {
-    grid-auto-rows: max-content;
-  }
-
-  .todoist-settings-modal .settings-filter-table tbody tr {
-    align-items: start;
-  }
-
-  .todoist-settings-modal .settings-filter-table tbody td:not(:first-child) {
-    align-items: stretch;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    justify-content: flex-start;
-  }
-
-  .todoist-settings-modal .settings-filter-table tbody td:nth-child(2),
-  .todoist-settings-modal .settings-filter-table tbody td:nth-child(5),
-  .todoist-settings-modal .settings-filter-table tbody td:nth-child(6) {
-    align-items: center;
-  }
-
-  .todoist-settings-modal .settings-field-label {
-    color: var(--text-muted);
-    display: block;
-    font-size: 0.72rem;
-    font-weight: 600;
-    line-height: 1.2;
-    margin: 0;
-    padding: 0;
-    text-align: left;
-    white-space: nowrap;
-  }
-}
 
 /* ========== Obsidian-native Task Sheet Modal ========== */
 .todoist-task-sheet-modal .modal {
@@ -6469,8 +5360,6 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
   .todoist-task-sheet-modal .taskmodal-labels-field {
     padding-top: 9px;
   }
-
-  
 
   .todoist-task-sheet-modal .taskmodal-label-checkbox {
     font-size: 0.78rem;
@@ -7071,10 +5960,6 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
     min-width: 0;
   }
 
-  
-
-  
-
   .todoist-task-sheet-modal .taskmodal-date-popover,
   .todoist-task-sheet-modal .taskmodal-date-popover-right {
     left: 12px;
@@ -7093,8 +5978,6 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
     top: auto;
   }
 
-  
-
   .todoist-task-sheet-modal .taskmodal-footer-row {
     align-items: center;
     display: grid;
@@ -7104,8 +5987,6 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
     min-height: 52px;
     padding: 8px 14px max(8px, env(safe-area-inset-bottom));
   }
-
-  
 
   .todoist-task-sheet-modal .taskmodal-project-field {
     max-width: 100%;
@@ -7126,8 +6007,6 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
     height: 14px;
     width: 14px;
   }
-
-  
 
   .todoist-task-sheet-modal .taskmodal-project-visible {
     font-size: 0.9rem;
@@ -7207,8 +6086,6 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
     max-width: min(46vw, 210px);
     width: fit-content;
   }
-
-  
 }
 
 @media only screen and (max-width: 700px), (pointer: coarse) {
