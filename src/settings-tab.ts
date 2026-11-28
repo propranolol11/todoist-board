@@ -11,6 +11,7 @@ export interface TodoistSettingsPlugin {
   saveSettings(): Promise<void>;
   savePluginData(): Promise<void>;
   validateTodoistApiKey(apiKey: string): Promise<boolean>;
+  checkTodoistApiKey?(apiKey: string): Promise<"valid" | "invalid" | "unreachable">;
   onApiTokenSaved?(): Promise<void>;
 }
 
@@ -137,8 +138,15 @@ export class TodoistBoardSettingTab extends PluginSettingTab {
       submitBtn.onclick = async () => {
         indicator.textContent = "Checking...";
         try {
-          const valid = await this.plugin.validateTodoistApiKey(text.inputEl.value);
-          if (!valid) throw new Error("Invalid");
+          const result = this.plugin.checkTodoistApiKey
+            ? await this.plugin.checkTodoistApiKey(text.inputEl.value)
+            : (await this.plugin.validateTodoistApiKey(text.inputEl.value) ? "valid" : "invalid");
+          if (result === "unreachable") {
+            // Not the token's fault: don't tell the user it is wrong.
+            indicator.textContent = "Couldn't reach Todoist. Check your connection and try again.";
+            return;
+          }
+          if (result !== "valid") throw new Error("Invalid");
           this.plugin.settings.apiKey = text.inputEl.value;
           await this.plugin.savePluginData();
           indicator.textContent = "Saved securely";

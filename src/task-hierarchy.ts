@@ -71,6 +71,34 @@ export function getSubtasksForParent(args: {
   return Array.from(byId.values()).sort(compareSubtasks);
 }
 
+/**
+ * parentId → sorted children, built once per render. Same result as calling
+ * getSubtasksForParent for every parent, without rescanning all known tasks
+ * for each row.
+ */
+export function buildChildrenIndex(
+  visibleTasks: TodoistTask[],
+  taskStore: Record<string, TodoistTask> = {},
+  taskCache: Record<string, TodoistTask[]> = {},
+): Map<string, TodoistTask[]> {
+  const byParent = new Map<string, Map<string, TodoistTask>>();
+  const add = (task: TodoistTask | undefined) => {
+    const id = getTaskId(task);
+    const parentId = getTaskParentId(task);
+    if (!task || !id || !parentId || id === parentId) return;
+    const children = byParent.get(parentId) ?? new Map<string, TodoistTask>();
+    children.set(id, task);
+    byParent.set(parentId, children);
+  };
+  visibleTasks.forEach(add);
+  collectKnownTasks(taskStore, taskCache).forEach(add);
+  const index = new Map<string, TodoistTask[]>();
+  for (const [parentId, children] of byParent) {
+    index.set(parentId, Array.from(children.values()).sort(compareSubtasks));
+  }
+  return index;
+}
+
 export class TaskHierarchy {
   readonly collapsedParentIds = new Set<string>();
 

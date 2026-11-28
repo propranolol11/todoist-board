@@ -45,13 +45,13 @@ export function getTaskDateFields(task: Task | undefined, timezone = "local"): R
 }
 
 /** Let Todoist parse the rule, including completion-based every! schedules. */
-export function buildAddTaskDue(due?: string, repeats?: string): Partial<AddTaskArgs> {
+export function buildAddTaskDue(due?: string, repeats?: string, lang = "en"): Partial<AddTaskArgs> {
   const date = due?.trim() || "";
   const rule = repeats?.trim() || "";
   if (!rule) return date ? { dueDate: date } : {};
   // A complete custom rule can already specify its own start. Never append a second one.
   const hasStart = /\b(?:starting|starts?|from)\b/i.test(rule);
-  return { dueString: date && !hasStart ? `${rule} starting ${date}` : rule, dueLang: "en" };
+  return { dueString: date && !hasStart ? `${rule} starting ${date}` : rule, dueLang: lang };
 }
 
 /** Move only the current occurrence, retaining its wall-clock time and recurrence metadata. */
@@ -87,6 +87,7 @@ export function buildTaskDueUpdate(
   initial: TaskDateFields,
   submitted: TaskDateFields,
   timezone = "local",
+  lang = "en",
 ): Record<string, unknown> {
   const initialDate = initial.due?.trim() || "";
   const initialRule = initial.repeats?.trim() || "";
@@ -96,7 +97,7 @@ export function buildTaskDueUpdate(
   if (date && !calendarDate.test(date)) throw new Error("Invalid due date");
 
   if (rule !== initialRule && rule) {
-    return { ...buildAddTaskDue(date, rule) };
+    return { ...buildAddTaskDue(date, rule, lang) };
   }
   if (!date) {
     // Recurring tasks always have a date. With no explicit date, Todoist chooses the next one.

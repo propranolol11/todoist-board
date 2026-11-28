@@ -3,6 +3,7 @@
 let selectedFilterIndex: number = 0;
 
 import {
+  Component,
   Modal,
   Plugin,
   MarkdownPostProcessorContext,
@@ -10,7 +11,7 @@ import {
 } from "obsidian";
 
 
-import { setIcon, Menu, MenuItem } from "obsidian";
+import { getLanguage, setIcon, Menu, MenuItem, Platform } from "obsidian";
 import {
   TODOIST_BOARD_VIEW_TYPE as CORE_TODOIST_BOARD_VIEW_TYPE,
   TODOIST_COLORS,
@@ -41,7 +42,7 @@ import { a11yButton, applyDimClass, clearEl } from "./src/dom";
 import { resolveFilterFromSource, sourceOrDefault } from "./src/filters";
 import { getZone } from "./src/time";
 import { createTaskContent, getProjectHexColor } from "./src/task-rendering";
-import { getTaskId, getTaskParentId, TaskHierarchy } from "./src/task-hierarchy";
+import { buildChildrenIndex, getTaskId, getTaskParentId, TaskHierarchy } from "./src/task-hierarchy";
 import { isTaskDragStart, trackTaskDrag } from "./src/task-drag";
 import type {
 	  GetSectionsResponse,
@@ -54,6 +55,24 @@ import type {
 
 type TodoistBoardSettings = CoreTodoistBoardSettings;
 type LogArg = unknown;
+
+/** Languages Todoist can parse due strings in (its `due_lang` codes). */
+const TODOIST_DUE_LANGS = new Set(["en", "da", "pl", "zh", "ko", "de", "pt", "ja", "it", "fr", "sv", "ru", "es", "nl", "fi", "nb", "tw"]);
+
+/** Obsidian's UI language as a Todoist due_lang, when it is a supported non-English one. */
+function obsidianDueLang(): string | null {
+  let language = "";
+  try {
+    language = String(getLanguage() || "").toLowerCase();
+  } catch {
+    return null;
+  }
+  const [base, region] = language.split(/[-_]/);
+  const code = base === "zh" && (region === "tw" || region === "hant") ? "tw"
+    : base === "no" || base === "nn" ? "nb"
+      : base;
+  return code && code !== "en" && TODOIST_DUE_LANGS.has(code) ? code : null;
+}
 
 function isTodoistInputRejection(error: unknown): boolean {
   if (isTodoistRequestError(error)) return error.status === 400 || error.status === 422;
@@ -69,12 +88,6 @@ type RenderData = {
 type MenuWithMouseEvent = Menu & { showAtMouseEvent?: (event: MouseEvent) => void };
 type BusyHTMLElement = HTMLElement & { _busy?: boolean };
 type RootWithContainer = { containerEl?: { hasClass?: (className: string) => boolean } };
-
-declare global {
-  interface Window {
-    todoistApi?: ReturnType<TodoistService["getApi"]>;
-  }
-}
 
 const TODOIST_BOARD_VIEW_TYPE = CORE_TODOIST_BOARD_VIEW_TYPE;
 
@@ -217,6 +230,36 @@ export default class TodoistBoardPlugin extends Plugin {
   private globalEventListenersRegistered = false;
   private activeTaskDragCancel: (() => void) | null = null;
   private lastTodoistErrorNotice = { key: "", at: 0 };
+  /**
+   * Markdown in task titles/descriptions is rendered with a Component owner.
+   * One per task list, unloaded when the list is replaced or closed (owning
+   * them on the plugin kept every render alive until the plugin unloaded).
+   */
+  private renderScopes = new Map<HTMLElement, { scope: Component; seenConnected: boolean }>();
+  private currentRenderOwner: Component | null = null;
+  /** parentId → children for the render in progress (built once, not per row). */
+  private currentChildrenIndex: Map<string, Task[]> = new Map();
+
+  private renderScopeFor(listWrapper: HTMLElement): Component {
+    for (const [element, entry] of Array.from(this.renderScopes)) {
+      if (element.isConnected) entry.seenConnected = true;
+      // A list not yet attached (code blocks render before insertion) is kept.
+      if (element === listWrapper || (!element.isConnected && entry.seenConnected)) {
+        entry.scope.unload();
+        this.renderScopes.delete(element);
+      }
+    }
+    const scope = new Component();
+    scope.load();
+    this.renderScopes.set(listWrapper, { scope, seenConnected: listWrapper.isConnected });
+    return scope;
+  }
+
+  private disposeRenderScopes() {
+    for (const { scope } of this.renderScopes.values()) scope.unload();
+    this.renderScopes.clear();
+  }
+
   /** One body-level menu per board; disposed before that board's toolbar re-renders. */
   private toolbarMenus = new Map<HTMLElement, () => void>();
 
@@ -248,12 +291,11 @@ export default class TodoistBoardPlugin extends Plugin {
         }),
       });
       this.taskActions = new TaskActions(this.todoistService);
+      // Not exposed on window: that handed an authenticated API to every plugin and the console.
       this.todoistApi = this.todoistService.getApi();
-      window.todoistApi = this.todoistApi;
     } else {
       this.todoistService.setApiKey(apiKey);
       this.todoistApi = this.todoistService.getApi();
-      window.todoistApi = this.todoistApi;
     }
   }
 
@@ -266,8 +308,12 @@ export default class TodoistBoardPlugin extends Plugin {
   }
 
   async validateTodoistApiKey(apiKey: string): Promise<boolean> {
+    return (await this.checkTodoistApiKey(apiKey)) === "valid";
+  }
+
+  async checkTodoistApiKey(apiKey: string): Promise<"valid" | "invalid" | "unreachable"> {
     this.ensureRefactoredRuntime(apiKey);
-    return this.todoistService.validateApiKey(apiKey);
+    return this.todoistService.checkApiKey(apiKey);
   }
 
 
@@ -483,6 +529,25 @@ export default class TodoistBoardPlugin extends Plugin {
       const list = el.querySelector(".list-wrapper");
       if (list) (list as HTMLElement).classList.toggle("compact-mode", on);
     });
+  }
+
+  /** Synced order (data.json) first; falls back to the old per-device localStorage copy. */
+  private getManualOrder(orderKey: string): string[] {
+    const synced = this.settings.manualOrders?.[orderKey];
+    if (Array.isArray(synced)) return synced.map(String);
+    this.ensureRefactoredRuntime();
+    return this.storage.getManualOrder(orderKey);
+  }
+
+  /** The caller saves settings (drag end already calls savePluginData). */
+  private setManualOrder(orderKey: string, ids: string[]) {
+    const orders = { ...(this.settings.manualOrders || {}) };
+    delete orders[orderKey];
+    orders[orderKey] = ids.map(String);
+    // Keep data.json small: only the most recently reordered 50 filters.
+    const keys = Object.keys(orders);
+    for (const key of keys.slice(0, Math.max(0, keys.length - 50))) delete orders[key];
+    this.settings.manualOrders = orders;
   }
 
   private hasMoreTasks(filterKey: string): boolean {
@@ -1330,6 +1395,8 @@ export default class TodoistBoardPlugin extends Plugin {
     // We'll use a short interval to check for elements.
     const tryRenderDefault = () => {
       const container = activeDocument.querySelector(".todoist-board.plugin-view");
+      // The view already drew itself (from cache, then live): don't draw it again.
+      if (container?.getAttribute("data-board-ready") === "1") return true;
       const defaultFilterRow = container?.querySelector(".filter-row[data-filter]");
       if (defaultFilterRow && container) {
         const source = defaultFilterRow.getAttribute("data-filter") || "today";
@@ -1393,6 +1460,7 @@ export default class TodoistBoardPlugin extends Plugin {
 
   onunload() {
     this.taskStoreController?.flush();
+    this.disposeRenderScopes();
     this.activeTaskDragCancel?.();
     this.activeTaskDragCancel = null;
     this.stopTaskPolling?.();
@@ -1992,6 +2060,7 @@ export default class TodoistBoardPlugin extends Plugin {
             const update: Record<string, unknown> = {
               ...buildTaskDueUpdate(baseTask, fields, data, getZone(this.settings)),
             };
+            const ruleChanged = data.repeats.trim() !== fields.repeats.trim() && Boolean(data.repeats.trim());
             // The modal trims what it submits; compare against the trimmed originals.
             if (data.title !== fields.title.trim()) update.content = data.title;
             if (data.description !== fields.description.trim()) update.description = data.description;
@@ -2000,7 +2069,18 @@ export default class TodoistBoardPlugin extends Plugin {
             if (priority !== fields.priority) update.priority = priority;
             const nextLabels = Array.isArray(data.labels) ? data.labels : [];
             if ([...nextLabels].sort().join("\n") !== [...fields.labels].sort().join("\n")) update.labels = nextLabels;
-            if (Object.keys(update).length) await this.taskActions.updateTask(id, update);
+            if (Object.keys(update).length) {
+              try {
+                await this.taskActions.updateTask(id, update);
+              } catch (error) {
+                const lang = ruleChanged && isTodoistInputRejection(error) ? obsidianDueLang() : null;
+                if (!lang) throw error;
+                await this.taskActions.updateTask(id, {
+                  ...update,
+                  ...buildTaskDueUpdate(baseTask, fields, data, getZone(this.settings), lang),
+                });
+              }
+            }
             saved = true;
           } catch (error) {
             const repeatChanged = Boolean(data.repeats.trim()) && data.repeats.trim() !== fields.repeats.trim();
@@ -2056,7 +2136,9 @@ export default class TodoistBoardPlugin extends Plugin {
   // --- Add Task Modal ---
   async openAddTaskModal(filter?: string, description = "") {
     this.ensureRefactoredRuntime(this.settings.apiKey);
-    const inboxId = this.projectCache?.find((p) => p.name === "Inbox")?.id;
+    // Todoist flags the inbox; its name is localised ("Eingang", "Boîte de réception"…).
+    const inboxId = this.projectCache?.find((p) => p.isInboxProject === true)?.id
+      ?? this.projectCache?.find((p) => p.name.trim().toLocaleLowerCase() === "inbox")?.id;
     const buildFields = (projects: Project[], labels: Label[]) => {
       const filterDefaults = filter
         ? getAddTaskDefaultsFromFilter(filter, projects, labels, getZone(this.settings))
@@ -2086,16 +2168,25 @@ export default class TodoistBoardPlugin extends Plugin {
       visibleFields: this.settings.addTaskModal,
       onOpenSettings: () => this.openAddTaskModalPreferences(),
       onSubmit: async ({ title, description, due, repeats, deadline, priority, projectId, labels }) => {
+        const send = (lang?: string) => this.taskActions.addTask({
+          content: title,
+          description,
+          projectId: projectId || inboxId,
+          ...buildAddTaskDue(due, repeats, lang),
+          ...(deadline ? { deadlineDate: deadline } : {}),
+          priority: Number(priority) || 1,
+          ...(labels && labels.length > 0 ? { labels } : {})
+        });
         try {
-          await this.taskActions.addTask({
-            content: title,
-            description,
-            projectId: projectId || inboxId,
-            ...buildAddTaskDue(due, repeats),
-            ...(deadline ? { deadlineDate: deadline } : {}),
-            priority: Number(priority) || 1,
-            ...(labels && labels.length > 0 ? { labels } : {})
-          });
+          try {
+            await send();
+          } catch (error) {
+            // Todoist reads repeat rules as English by default. If that was
+            // rejected, try once in Obsidian's language (e.g. "jeden Montag").
+            const lang = repeats.trim() && isTodoistInputRejection(error) ? obsidianDueLang() : null;
+            if (!lang) throw error;
+            await send(lang);
+          }
         } catch (error) {
           if (repeats.trim() && isTodoistInputRejection(error)) {
             throw new TaskModalFieldError("repeats", "Todoist couldn’t understand that repeat.");
@@ -2340,57 +2431,28 @@ export default class TodoistBoardPlugin extends Plugin {
       this.settings.compactMode = this.compactMode;
       void this.savePluginData();
 
-      // Update DOM class for compact mode in real-time ---
-      const block = activeDocument.querySelector(".block-language-todoist-board");
-      if (block) {
-        if (this.settings.compactMode) {
-          block.classList.add("compact-mode");
-        } else {
-          block.classList.remove("compact-mode");
-        }
-      }
-
-      // Updated logic: choose correct board instance for compact mode toggle
-      const isSidebarBoard = container.id === "todoist-main-board";
-      const currentBoard = isSidebarBoard
-        ? activeDocument.getElementById("todoist-main-board")?.querySelector(".list-wrapper")
-        : container.querySelector(".list-wrapper");
+      // Sidebar compact mode only; inline boards keep their own per-note setting.
+      const currentBoard = container.querySelector(".list-wrapper");
       if (currentBoard) {
         currentBoard.classList.toggle("compact-mode", this.compactMode);
-
-        // Find the correct board container for getting the filter
-        const boardContainer = isSidebarBoard
-          ? activeDocument.getElementById("todoist-main-board")
-          : container;
-        const currentFilter = boardContainer?.getAttribute("data-current-filter") || "";
+        const currentFilter = container.getAttribute("data-current-filter") || "";
         let cachedTasks = this.getViewTasks(currentFilter);
         if (!cachedTasks.length) {
           cachedTasks = this.storageRepository.loadTaskCache(currentFilter);
         }
-        const board = boardContainer as HTMLElement;
-        if (board) {
-          clearEl(board);
-          const currentFilterStr = `filter: ${currentFilter}`;
-          this.renderTodoistBoard(board, currentFilterStr, {}, this.settings.apiKey, {
-            tasks: cachedTasks,
-            projects: this.projectCache,
-            labels: this.labelCache,
-            sections: []
-          });
-        }
+        clearEl(container);
+        this.renderTodoistBoard(container, `filter: ${currentFilter}`, {}, this.settings.apiKey, {
+          tasks: cachedTasks,
+          projects: this.projectCache,
+          labels: this.labelCache,
+          sections: []
+        });
       }
 
       compactOption.textContent = this.compactMode ? "Show Details" : "Compact Mode";
       compactOption.prepend(compactIcon);
 
-      // Hide the menu after toggling compact mode
-      // @ts-ignore
-      const menu = {
-        hideAtMouseEvent: (evt: MouseEvent) => {
-          closeMenu();
-        }
-      };
-      menu.hideAtMouseEvent(new MouseEvent("click"));
+      closeMenu();
     };
 
     menuDropdown.appendChild(compactOption);
@@ -2661,6 +2723,7 @@ export default class TodoistBoardPlugin extends Plugin {
     filters: string[],
   ) {
     const visibleIds = new Set(taskList.map((task) => getTaskId(task)).filter(Boolean));
+    this.currentChildrenIndex = buildChildrenIndex(taskList, this.taskStore, this.taskCache);
 
     taskList.forEach((task: Task) => {
       const taskId = getTaskId(task);
@@ -2688,7 +2751,7 @@ export default class TodoistBoardPlugin extends Plugin {
       this.setupTaskDragAndDrop(row, listWrapper, filters);
       listWrapper.appendChild(row);
 
-      const subtasks = this.taskHierarchy.getSubtasksForParent(taskId, taskList, this.taskStore, this.taskCache);
+      const subtasks = this.currentChildrenIndex.get(taskId) ?? [];
       this.appendSubtaskRows(
         row,
         subtasks,
@@ -2713,6 +2776,9 @@ export default class TodoistBoardPlugin extends Plugin {
     const filters = match
       ? match[1].split(",").map(f => f.trim())
       : ["today", "overdue", "next 7 days", "inbox"];
+    // The cache and API use the whole filter string ("today, overdue"); the
+    // service splits comma lists itself. `filters` stays the manual-order key.
+    const filterKey = match ? match[1].trim() : filters[0];
 
     // preloadData block ---
     if (preloadData) {
@@ -2731,16 +2797,15 @@ export default class TodoistBoardPlugin extends Plugin {
 
       this.ensureRefactoredRuntime(this.settings.apiKey);
       const orderKey = filters.join(",");
-      const savedOrder = this.storage.getManualOrder(orderKey);
+      const savedOrder = this.getManualOrder(orderKey);
 
-      tasks.sort((a, b) => {
-        const idxA = savedOrder.indexOf(a.id);
-        const idxB = savedOrder.indexOf(b.id);
-        return (idxA === -1 ? Number.MAX_SAFE_INTEGER : idxA) -
-          (idxB === -1 ? Number.MAX_SAFE_INTEGER : idxB);
-      });
+      const orderIndex = new Map(savedOrder.map((id, index) => [String(id), index]));
+      tasks.sort((a, b) =>
+        (orderIndex.get(String(a.id)) ?? Number.MAX_SAFE_INTEGER) -
+        (orderIndex.get(String(b.id)) ?? Number.MAX_SAFE_INTEGER));
 
       const taskList: Task[] = Array.isArray(tasks) ? tasks : [];
+      this.currentRenderOwner = this.renderScopeFor(listWrapper);
       this.renderTaskRowsWithSubtasks(
         listWrapper,
         taskList,
@@ -2770,7 +2835,7 @@ export default class TodoistBoardPlugin extends Plugin {
 	        quoteDiv.textContent = this.settings.apiKey ? "No tasks found for this filter." : this.missingTokenMessage();
 	        listWrapper.appendChild(quoteDiv);
 	      }
-	      this.appendLoadMoreButton(listWrapper, filters[0], apiKey);
+	      this.appendLoadMoreButton(listWrapper, filterKey, apiKey);
 	      return;
 	    }
 
@@ -2800,7 +2865,7 @@ export default class TodoistBoardPlugin extends Plugin {
     }
 
     let tasks: Task[] = [];
-    const filter = filters[0];
+    const filter = filterKey;
     const taskTimestamp = this.taskCacheTimestamps[filter] || 0;
     const cachedForFilter = this.getViewTasks(filter);
     const useCache = cachedForFilter.length > 0 && (now - taskTimestamp < cacheTTL);
@@ -2835,19 +2900,18 @@ export default class TodoistBoardPlugin extends Plugin {
 
     this.ensureRefactoredRuntime(this.settings.apiKey);
     const orderKey = filters.join(",");
-    const savedOrder = this.storageRepository.getManualOrder(orderKey);
+    const savedOrder = this.getManualOrder(orderKey);
 
     const taskList: Task[] = Array.isArray(tasks) ? tasks : [];
-    taskList.sort((a: Task, b: Task) => {
-      const idxA = savedOrder.indexOf(a.id);
-      const idxB = savedOrder.indexOf(b.id);
-      return (idxA === -1 ? Number.MAX_SAFE_INTEGER : idxA) -
-        (idxB === -1 ? Number.MAX_SAFE_INTEGER : idxB);
-    });
+    const orderIndex = new Map(savedOrder.map((id, index) => [String(id), index]));
+    taskList.sort((a: Task, b: Task) =>
+      (orderIndex.get(String(a.id)) ?? Number.MAX_SAFE_INTEGER) -
+      (orderIndex.get(String(b.id)) ?? Number.MAX_SAFE_INTEGER));
 
     // Removed local date comparison due to timezone mismatch issues (see GitHub issue #timezone-bug)
     // If any previous logic filtered tasks based on local date (e.g., new Date(task.due.date)), it is now removed.
 
+    this.currentRenderOwner = this.renderScopeFor(listWrapper);
     this.renderTaskRowsWithSubtasks(
       listWrapper,
       taskList,
@@ -2906,14 +2970,13 @@ export default class TodoistBoardPlugin extends Plugin {
     }
     row.classList.add("task");
     row.dataset.id = task.id;
-    // Set the row id to the task id for later DOM removal
-    row.id = task.id;
+    // No element id: the same task can be on several boards at once, and ids must be unique.
     row.setAttribute("data-task-id", String(task.id));
     // Set project color CSS variable
     row.style.setProperty("--project-color", getProjectHexColor(task, projects));
 
     // Add "parent-task" class if task has children (by parentId) ---
-    const hasChildren = Object.values(this.taskStore).some((candidate) => candidate?.parentId === task.id);
+    const hasChildren = this.currentChildrenIndex.has(String(task.id));
     if (hasChildren) {
       row.classList.add("parent-task");
     }
@@ -2922,6 +2985,70 @@ export default class TodoistBoardPlugin extends Plugin {
     row.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       event.stopPropagation();
+      this.showTaskContextMenu(row, task, apiKey, filters, { x: event.pageX, y: event.pageY });
+    });
+    // iOS WebKit never fires contextmenu for a long press; synthesise it there.
+    if (Platform.isIosApp) this.setupLongPressContextMenu(row);
+
+    // Replace task-inner with scroll wrapper and fixed chin ---
+    const scrollWrapper = activeDocument.adoptNode(createDiv());
+    scrollWrapper.className = "task-scroll-wrapper";
+
+    const taskInner = activeDocument.adoptNode(createDiv());
+    taskInner.className = "task-inner";
+
+    const fixedChin = activeDocument.adoptNode(createDiv());
+    fixedChin.className = "fixed-chin";
+
+    scrollWrapper.appendChild(taskInner);
+    scrollWrapper.appendChild(fixedChin);
+
+    // Determine if this is a non-task note (content starts with '* ')
+    const isNote = task.content?.trim().startsWith("* ");
+
+    if (isNote) {
+      const noteContent = activeDocument.adoptNode(createDiv());
+      noteContent.className = "task-content";
+      const titleSpan = activeDocument.adoptNode(createSpan());
+      titleSpan.className = "task-title";
+      titleSpan.textContent = task.content.trim().substring(2);
+      noteContent.appendChild(titleSpan);
+      taskInner.appendChild(noteContent);
+      row.appendChild(scrollWrapper);
+    } else {
+      this.setupTaskInteractions(row, task, taskInner, apiKey, listWrapper, filters);
+
+      const rowCheckbox = this.createPriorityCheckbox(task.priority ?? 1, async () => {
+        await this.completeTask(task.id);
+        this.handleQueueCompletion(listWrapper);
+      });
+      rowCheckbox.classList.add(`priority-${task.priority}`);
+      row.style.setProperty("--prio-color", PRIORITY_COLORS[Number(task.priority ?? 1)] || "#999");
+      // Move checkbox out of .task-inner and into .task before scrollWrapper
+      row.appendChild(rowCheckbox);
+
+      row.appendChild(scrollWrapper);
+
+      const left = createTaskContent({
+        task,
+        projectMap,
+        labelMap,
+        labelColorMap,
+        projects,
+        labels: this.labelCache,
+        settings: this.settings,
+        app: this.app,
+        owner: this.currentRenderOwner ?? this,
+      });
+      taskInner.appendChild(left);
+      // const deadline = this.createTaskDeadline(task);
+      // row.appendChild(deadline);
+      // this used to be the old right-hand side deadline, now will in the WHEN row
+    }
+    return row;
+  }
+
+  private showTaskContextMenu(row: HTMLElement, task: Task, apiKey: string, filters: string[], position: { x: number; y: number }) {
       this.prepareTaskContextMenu(row, task, apiKey);
       const menu = new Menu();
 
@@ -3004,65 +3131,42 @@ export default class TodoistBoardPlugin extends Plugin {
         );
       }
 
-      menu.showAtPosition({ x: event.pageX, y: event.pageY });
+      menu.showAtPosition(position);
+  }
+
+  /**
+   * A still press of 550 ms dispatches a real contextmenu event, so the same
+   * menu, drag cancellation and tap suppression run as on desktop and Android.
+   * Moving the finger (scroll or drag) cancels it.
+   */
+  private setupLongPressContextMenu(row: HTMLElement) {
+    let timer: number | undefined;
+    let start: { x: number; y: number } | null = null;
+    const doc = row.ownerDocument;
+    const onMove = (event: PointerEvent) => {
+      // Same 5px threshold that starts a drag, so a drag never also opens the menu.
+      if (start && Math.max(Math.abs(event.clientX - start.x), Math.abs(event.clientY - start.y)) > 5) cancel();
+    };
+    const cancel = () => {
+      if (timer !== undefined) doc.defaultView?.clearTimeout(timer);
+      timer = undefined;
+      start = null;
+      doc.removeEventListener("pointermove", onMove, true);
+    };
+    row.addEventListener("pointerdown", (event: PointerEvent) => {
+      if (event.pointerType !== "touch" || !event.isPrimary) return;
+      if ((event.target as HTMLElement).closest(".fixed-chin, a, button, input, textarea, select")) return;
+      cancel();
+      start = { x: event.clientX, y: event.clientY };
+      const { clientX, clientY, screenX, screenY } = event;
+      doc.addEventListener("pointermove", onMove, true);
+      timer = doc.defaultView?.setTimeout(() => {
+        timer = undefined;
+        cancel();
+        row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY, screenX, screenY }));
+      }, 550);
     });
-
-    // Replace task-inner with scroll wrapper and fixed chin ---
-    const scrollWrapper = activeDocument.adoptNode(createDiv());
-    scrollWrapper.className = "task-scroll-wrapper";
-
-    const taskInner = activeDocument.adoptNode(createDiv());
-    taskInner.className = "task-inner";
-
-    const fixedChin = activeDocument.adoptNode(createDiv());
-    fixedChin.className = "fixed-chin";
-
-    scrollWrapper.appendChild(taskInner);
-    scrollWrapper.appendChild(fixedChin);
-
-    // Determine if this is a non-task note (content starts with '* ')
-    const isNote = task.content?.trim().startsWith("* ");
-
-    if (isNote) {
-      const noteContent = activeDocument.adoptNode(createDiv());
-      noteContent.className = "task-content";
-      const titleSpan = activeDocument.adoptNode(createSpan());
-      titleSpan.className = "task-title";
-      titleSpan.textContent = task.content.trim().substring(2);
-      noteContent.appendChild(titleSpan);
-      taskInner.appendChild(noteContent);
-      row.appendChild(scrollWrapper);
-    } else {
-      this.setupTaskInteractions(row, task, taskInner, apiKey, listWrapper, filters);
-
-      const rowCheckbox = this.createPriorityCheckbox(task.priority ?? 1, async () => {
-        await this.completeTask(task.id);
-        this.handleQueueCompletion(listWrapper);
-      });
-      rowCheckbox.classList.add(`priority-${task.priority}`);
-      row.style.setProperty("--prio-color", PRIORITY_COLORS[Number(task.priority ?? 1)] || "#999");
-      // Move checkbox out of .task-inner and into .task before scrollWrapper
-      row.appendChild(rowCheckbox);
-
-      row.appendChild(scrollWrapper);
-
-      const left = createTaskContent({
-        task,
-        projectMap,
-        labelMap,
-        labelColorMap,
-        projects,
-        labels: this.labelCache,
-        settings: this.settings,
-        app: this.app,
-        owner: this,
-      });
-      taskInner.appendChild(left);
-      // const deadline = this.createTaskDeadline(task);
-      // row.appendChild(deadline);
-      // this used to be the old right-hand side deadline, now will in the WHEN row
-    }
-    return row;
+    for (const type of ["pointerup", "pointercancel"]) row.addEventListener(type, cancel);
   }
 
   private setupTaskInteractions(
@@ -3506,41 +3610,38 @@ export default class TodoistBoardPlugin extends Plugin {
   }
 
   private async deleteTask(taskId: string, apiKey: string, toolbar: HTMLElement) {
+    // From the context menu `toolbar` is the row, which may have no delete button.
+    const btn = toolbar.querySelector<HTMLElement>(".delete-btn");
+    const busyButton = btn as BusyHTMLElement | null;
+    if (busyButton?._busy) return;
     if (!(await this.confirmDeleteTask())) return;
 
-    const btn = toolbar.querySelector('.delete-btn') as HTMLElement;
-    const busyButton = btn as BusyHTMLElement;
-    if (busyButton._busy) return;
-
-    busyButton._busy = true;
-    btn.innerText = "⏳";
+    if (busyButton) busyButton._busy = true;
+    const oldText = btn?.innerText ?? "";
+    if (btn) btn.innerText = "⏳";
 
     try {
       this.ensureRefactoredRuntime(apiKey);
-      const resp = await this.taskActions.deleteTask(taskId);
-
-      if (resp.status >= 200 && resp.status < 300) {
-        btn.innerText = "✅";
-        this.clearTaskFocusAfterAction(taskId);
-        window.setTimeout(() => {
-          // Todoist deletes subtasks with their parent.
-          this.removeTasksEverywhere(this.taskStoreController.collectWithDescendants(taskId));
-          this.refreshAllInlineBoards();
-        }, 900);
-      } else {
-        btn.innerText = "❌";
-        new Notice("Failed to delete task");
-      }
+      await this.taskActions.deleteTask(taskId);
+      if (btn) btn.innerText = "✅";
+      this.clearTaskFocusAfterAction(taskId);
+      window.setTimeout(() => {
+        // Todoist deletes subtasks with their parent.
+        this.removeTasksEverywhere(this.taskStoreController.collectWithDescendants(taskId));
+        this.renderSidebarBoardsFromStore();
+        this.refreshAllInlineBoards();
+      }, btn ? 900 : 0);
     } catch {
-      btn.innerText = "❌";
+      if (btn) btn.innerText = "❌";
       new Notice("Could not delete task");
     } finally {
       window.setTimeout(() => {
-        busyButton._busy = false;
-        btn.innerText = "🗑";
+        if (busyButton) busyButton._busy = false;
+        if (btn) btn.innerText = oldText || "🗑";
       }, 900);
     }
   }
+
 
 
   private handleQueueCompletion(listWrapper: HTMLElement) {
@@ -3617,9 +3718,9 @@ export default class TodoistBoardPlugin extends Plugin {
       ".cm-editor",
       ".view-content",
     ];
-    const doc = listWrapper.ownerDocument;
+    // Lock the pane this board lives in, not whichever pane comes first in the document.
     const targets = selectors
-      .map((selector) => doc.querySelector<HTMLElement>(selector))
+      .map((selector) => listWrapper.closest<HTMLElement>(selector))
       .filter((element): element is HTMLElement => Boolean(element));
     const listView = listWrapper.closest<HTMLElement>(".list-view");
     if (listView) targets.push(listView);
@@ -3715,7 +3816,7 @@ export default class TodoistBoardPlugin extends Plugin {
           const order = readOrder();
           if (order.join("\n") === originalOrder.join("\n")) return;
           this.ensureRefactoredRuntime(this.settings.apiKey);
-          this.storage.setManualOrder(filters.join(","), order);
+          this.setManualOrder(filters.join(","), order);
           void this.savePluginData();
         },
       }, listWrapper);

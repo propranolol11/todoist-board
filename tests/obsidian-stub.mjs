@@ -96,3 +96,7 @@ export class Keymap {
 }
 
 export function setIcon() {}
+export const Platform = { isIosApp: false, isAndroidApp: false, isMobile: false, isDesktop: true };
+export function getLanguage() {
+  return "en";
+}
