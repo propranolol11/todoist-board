@@ -202,3 +202,15 @@ test("task Markdown uses native links with modifier keys without triggering row 
     MarkdownRenderer.render = previous;
   }
 });
+
+test("canvas links survive the round trip to Todoist and back", async () => {
+  const { wikilinksToObsidianUris, obsidianUrisToWikilinks, obsidianUriToLinktext } = await import("../src/obsidian-links.ts");
+  const sent = wikilinksToObsidianUris("Plan in [[Roadmap board.canvas]]", {
+    vaultName: "El Control",
+    resolveFile: () => "Plans/Roadmap board.canvas",
+  });
+  assert.equal(sent, "Plan in [Roadmap board.canvas](obsidian://open?vault=El%20Control&file=Plans%2FRoadmap%20board.canvas)");
+  const uri = /\((obsidian:[^)]+)\)/.exec(sent)![1];
+  assert.equal(obsidianUriToLinktext(uri, "El Control"), "Plans/Roadmap board.canvas");
+  assert.equal(obsidianUrisToWikilinks(sent, "El Control", () => "Roadmap board.canvas"), "Plan in [[Roadmap board.canvas]]");
+});

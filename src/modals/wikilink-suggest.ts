@@ -1,6 +1,6 @@
 import { Component, parseFrontMatterAliases, Scope } from "obsidian";
 import type { App } from "obsidian";
-import { completeWikilink, getWikilinkQuery, rankNoteSuggestions } from "../wikilink-suggestions";
+import { completeWikilink, getWikilinkQuery, isLinkableFile, rankNoteSuggestions } from "../wikilink-suggestions";
 import type { NoteSuggestion, WikilinkQuery } from "../wikilink-suggestions";
 
 type TextInput = HTMLInputElement | HTMLTextAreaElement;
@@ -102,7 +102,9 @@ export class WikilinkSuggest extends Component {
     this.input = input;
     this.query = query;
     this.queryKey = key;
-    this.notes ??= this.app.vault.getMarkdownFiles().flatMap((file) => {
+    // Notes and canvases. A canvas keeps its extension in the link
+    // ([[Board.canvas]]), exactly as Obsidian writes it.
+    this.notes ??= this.app.vault.getFiles().filter(isLinkableFile).flatMap((file) => {
       const note: NoteSuggestion = {
         name: file.basename,
         path: file.path,
@@ -120,7 +122,7 @@ export class WikilinkSuggest extends Component {
       this.popup = this.popupHost.createDiv({ cls: "suggestion-container todoist-wikilink-suggestions" });
       this.popup.id = this.id;
       this.popup.setAttribute("role", "listbox");
-      this.popup.setAttribute("aria-label", "Notes");
+      this.popup.setAttribute("aria-label", "Notes and canvases");
       for (const type of ["pointerdown", "mousedown"] as const) {
         this.popup.addEventListener(type, (event) => {
           event.preventDefault();
