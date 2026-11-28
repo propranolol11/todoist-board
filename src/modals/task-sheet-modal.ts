@@ -435,9 +435,16 @@ export class TaskSheetModal extends Modal {
     const viewport = ownerWindow.visualViewport;
     const viewportHeightRaw = viewport?.height ?? ownerWindow.innerHeight;
     const viewportTop = viewport?.offsetTop ?? 0;
-    // Measured, never guessed: the old fallback reserved 42% of the screen
-    // whenever a text field had focus, even with a hardware keyboard on an iPad.
-    const keyboardOffset = Math.max(0, ownerWindow.innerHeight - viewportHeightRaw - viewportTop);
+    const visualKeyboardOffset = Math.max(0, ownerWindow.innerHeight - viewportHeightRaw - viewportTop);
+    // Obsidian mobile often does not report the on-screen keyboard through the
+    // viewport, so while a text field has focus on a touch device and nothing
+    // was measured, assume the keyboard covers ~42% of the screen. Pickers and
+    // menus close the keyboard, so the sheet drops back down while they are open.
+    const shouldUseKeyboardFallback = this.isMobileTextEntryFocused(ownerWindow) && visualKeyboardOffset < 80;
+    const fallbackKeyboardOffset = shouldUseKeyboardFallback
+      ? Math.round(ownerWindow.innerHeight * 0.42)
+      : 0;
+    const keyboardOffset = Math.max(visualKeyboardOffset, fallbackKeyboardOffset);
     const viewportHeight = Math.max(240, ownerWindow.innerHeight - keyboardOffset);
 
     this.containerEl.classList.toggle("is-keyboard-open", keyboardOffset > 0);
@@ -449,6 +456,31 @@ export class TaskSheetModal extends Modal {
     const focused = this.containerEl.ownerDocument.activeElement;
     if (!(focused instanceof HTMLElement) || !this.contentEl.contains(focused)) return;
     focused.scrollIntoView({ block: "center", inline: "nearest" });
+  }
+
+  private isMobileTextEntryFocused(ownerWindow: Window): boolean {
+    const focused = this.containerEl.ownerDocument.activeElement;
+    if (!(focused instanceof HTMLElement) || !this.contentEl.contains(focused)) return false;
+
+    const isEditable = focused.instanceOf(HTMLTextAreaElement)
+      || focused.isContentEditable
+      || (focused.instanceOf(HTMLInputElement) && ![
+        "button",
+        "checkbox",
+        "color",
+        "date",
+        "file",
+        "hidden",
+        "image",
+        "radio",
+        "range",
+        "reset",
+        "submit",
+        "time",
+      ].includes(focused.type));
+    if (!isEditable) return false;
+
+    return Platform.isMobile || ownerWindow.matchMedia("(pointer: coarse), (max-width: 700px)").matches;
   }
 
   private createSkeleton(): HTMLElement {
