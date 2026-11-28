@@ -7830,6 +7830,7 @@ body.theme-dark .sort-btn {
    the title line instead; Cancel stays in the footer. */
 .modal-container.todoist-task-sheet-modal .modal > .modal-header,
 .modal-container.todoist-task-sheet-modal .modal > .modal-close-button,
+.modal-container.todoist-task-sheet-modal .modal > .modal-header-button,
 .modal-container.todoist-task-sheet-modal .modal .modal-header .modal-close-button {
   display: none;
 }
