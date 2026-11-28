@@ -110,11 +110,12 @@ export class TaskSheetModal extends Modal {
 
   /**
    * Hide Obsidian's own × and the header row holding it: our × sits on the
-   * title line. Marked from code so it does not depend on how a given Obsidian
-   * version or platform lays out its modal header.
+   * title line. Obsidian 1.15 renamed the button from `modal-close-button` to
+   * `modal-header-button`, so both are matched.
    */
   private hideNativeHeader() {
-    this.containerEl.querySelectorAll<HTMLElement>(".modal-close-button, .modal-header").forEach((element) => {
+    const selector = ".modal-close-button, .modal-header-button, .modal-header";
+    this.containerEl.querySelectorAll<HTMLElement>(selector).forEach((element) => {
       if (!this.contentEl.contains(element)) element.addClass("taskmodal-native-chrome");
     });
   }
