@@ -16,6 +16,11 @@ export function obsidianUriToLinktext(uri: string, vaultName: string): string | 
   }
 }
 
+/** A link target as people read it: "Board.canvas" → "Board", "Note.md#Plan" → "Note#Plan". */
+export function displayLinktext(target: string): string {
+  return target.replace(/\.(?:md|canvas)(?=#|$)/i, "");
+}
+
 function encodeUriValue(value: string): string {
   return encodeURIComponent(value).replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
 }
@@ -131,7 +136,8 @@ export function wikilinksToObsidianUris(text: string, context: ObsidianLinkConte
     if (!file) return source;
     const path = (context.resolveFile?.(file) ?? file) + subpath;
     const vault = context.vaultName ? `vault=${encodeUriValue(context.vaultName)}&` : "";
-    const label = (alias.length ? alias.join("|").trim() : target).replace(/[\\`*[\]_]/g, "\\$&");
+    // The path keeps its extension (it must resolve); the label Todoist shows does not.
+    const label = (alias.length ? alias.join("|").trim() : displayLinktext(target)).replace(/[\\`*[\]_]/g, "\\$&");
     return `[${label}](obsidian://open?${vault}file=${encodeUriValue(path)})`;
   } });
 }
@@ -149,6 +155,8 @@ export function obsidianUrisToWikilinks(text: string, vaultName: string, shorten
     const label = match[1].replace(/\\([\\`*[\]_])/g, "$1");
     // Some valid Markdown labels cannot be represented by wikilink syntax.
     if (/[\r\n[\]|]/.test(linktext) || /[\r\n[\]|]/.test(label)) return source;
-    return `[[${linktext}${label === linktext ? "" : `|${label}`}]]`;
+    // A label that is just the link without its extension is not an alias.
+    const isPlain = label === linktext || label === displayLinktext(linktext);
+    return `[[${linktext}${isPlain ? "" : `|${label}`}]]`;
   } });
 }
