@@ -256,3 +256,14 @@ test("date chip labels say Today/Tomorrow by the local date and show the year on
   assert.match(formatChipDate("2027-01-04", "Date", now), /2027/);
   assert.equal(formatChipDate("not-a-date", "Date", now), "not-a-date");
 });
+
+test("an empty date field auto-filled with today on opening counts as nothing picked", async () => {
+  const { isAutoFilledToday } = await import("../src/task-dates.ts");
+  const now = new Date(2026, 10, 28, 19, 0);
+  const base = { openedEmpty: true, picked: false, value: "2026-11-28", msSinceOpen: 50, now };
+  assert.equal(isAutoFilledToday(base), true, "iOS's instant fill is undone");
+  assert.equal(isAutoFilledToday({ ...base, msSinceOpen: 2500 }), false, "today tapped later is a real pick");
+  assert.equal(isAutoFilledToday({ ...base, value: "2026-12-01" }), false, "another day is a real pick");
+  assert.equal(isAutoFilledToday({ ...base, openedEmpty: false }), false, "editing an existing date is untouched");
+  assert.equal(isAutoFilledToday({ ...base, picked: true }), false);
+});
