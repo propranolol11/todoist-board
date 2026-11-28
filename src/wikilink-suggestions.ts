@@ -7,6 +7,13 @@ export interface WikilinkQuery {
   suffix: string;
 }
 
+/** File types a task can link to: notes and canvases. */
+export const LINKABLE_EXTENSIONS: ReadonlySet<string> = new Set(["md", "canvas"]);
+
+export function isLinkableFile<T extends { extension?: string }>(file: T | null | undefined): file is T {
+  return Boolean(file?.extension && LINKABLE_EXTENSIONS.has(file.extension.toLowerCase()));
+}
+
 export interface NoteSuggestion {
   name: string;
   path: string;

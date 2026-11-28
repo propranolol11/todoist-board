@@ -37,12 +37,19 @@ test("the active-note command is available for notes and opens a task with an un
   activeFile = { extension: "md", path: "Notes/研究 & Plans.md" };
   command.checkCallback!(false);
   assert.deepEqual(opened[1], [undefined, "[[Notes/研究 & Plans]]"]);
-  for (const file of [null, { extension: "canvas", path: "Map.canvas" }, { extension: "pdf", path: "File.pdf" }]) {
+
+  // Canvases can be linked too; their link keeps the extension, as in Obsidian.
+  activeFile = { extension: "canvas", path: "Boards/Map.canvas" };
+  assert.equal(command.checkCallback!(true), true);
+  command.checkCallback!(false);
+  assert.deepEqual(opened[2], [undefined, "[[Boards/Map.canvas]]"]);
+
+  for (const file of [null, { extension: "pdf", path: "File.pdf" }, { extension: "png", path: "Image.png" }]) {
     activeFile = file;
     assert.equal(command.checkCallback!(true), false);
     assert.equal(command.checkCallback!(false), false);
   }
-  assert.equal(opened.length, 2);
+  assert.equal(opened.length, 3);
 });
 
 test("the new task keeps the note description during metadata loading and sends it only on submit", async () => {

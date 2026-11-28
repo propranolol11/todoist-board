@@ -64,3 +64,23 @@ test("search matches names, aliases and folder paths while keeping duplicate not
   assert.equal(rankNoteSuggestions(notes, "not found").length, 0);
   assert.equal(rankNoteSuggestions(notes, "", 2).length, 2);
 });
+
+test("canvases are linkable and suggested alongside notes", async () => {
+  const { isLinkableFile, rankNoteSuggestions, completeWikilink, getWikilinkQuery } = await import("../src/wikilink-suggestions.ts");
+  assert.equal(isLinkableFile({ extension: "md" }), true);
+  assert.equal(isLinkableFile({ extension: "canvas" }), true);
+  assert.equal(isLinkableFile({ extension: "CANVAS" }), true);
+  assert.equal(isLinkableFile({ extension: "pdf" }), false);
+  assert.equal(isLinkableFile(null), false);
+
+  const notes = [
+    { name: "Roadmap", path: "Plans/Roadmap.md", linktext: "Roadmap" },
+    { name: "Roadmap board", path: "Plans/Roadmap board.canvas", linktext: "Roadmap board.canvas" },
+  ];
+  const ranked = rankNoteSuggestions(notes, "roadmap b");
+  assert.equal(ranked[0].path, "Plans/Roadmap board.canvas");
+
+  const value = "Review [[roadmap b";
+  const query = getWikilinkQuery(value, value.length)!;
+  assert.equal(completeWikilink(value, query, ranked[0]).value, "Review [[Roadmap board.canvas]]");
+});

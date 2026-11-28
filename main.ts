@@ -45,6 +45,7 @@ import { createTaskContent, getProjectHexColor } from "./src/task-rendering";
 import { buildChildrenIndex, getTaskId, getTaskParentId, TaskHierarchy } from "./src/task-hierarchy";
 import { isTaskDragStart, trackTaskDrag } from "./src/task-drag";
 import { installTwoFingerContextMenu } from "./src/mobile-gestures";
+import { isLinkableFile } from "./src/wikilink-suggestions";
 import type {
 	  GetSectionsResponse,
   Filter,
@@ -996,7 +997,8 @@ export default class TodoistBoardPlugin extends Plugin {
         icon: "file-plus",
         checkCallback: (checking) => {
           const file = this.app.workspace.getActiveFile();
-          if (!file || file.extension !== "md") return false;
+          // Notes and canvases ([[Board.canvas]] keeps its extension).
+          if (!isLinkableFile(file)) return false;
           if (!checking) {
             const linktext = this.app.metadataCache.fileToLinktext(file, "", true);
             void this.openAddTaskModal(undefined, `[[${linktext}]]`);
