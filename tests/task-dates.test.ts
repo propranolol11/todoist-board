@@ -225,3 +225,34 @@ test("today and tomorrow use the chosen timezone and preserve the repeat rule", 
     Settings.now = previousNow;
   }
 });
+
+test("date shortcuts: today, tomorrow, the coming Saturday and next Monday, in local time", async () => {
+  const { dateShortcuts } = await import("../src/task-dates.ts");
+  const values = (now: Date) => Object.fromEntries(dateShortcuts(now).map((s) => [s.id, s.value]));
+
+  // Wednesday 25 Nov 2026, late evening (would be the 26th in UTC+ zones via toISOString).
+  assert.deepEqual(values(new Date(2026, 10, 25, 23, 30)), {
+    today: "2026-11-25", tomorrow: "2026-11-26", weekend: "2026-11-28", "next-week": "2026-11-30",
+  });
+  // Saturday: "weekend" is next Saturday and says so; Monday: next week is a week later.
+  const saturday = dateShortcuts(new Date(2026, 10, 28, 9));
+  assert.equal(saturday.find((s) => s.id === "weekend")!.value, "2026-12-05");
+  assert.match(saturday.find((s) => s.id === "weekend")!.label, /^Next weekend/);
+  assert.match(dateShortcuts(new Date(2026, 10, 25))[2].label, /^This weekend/);
+  assert.equal(values(new Date(2026, 10, 30, 9))["next-week"], "2026-12-07");
+  // Month/year rollover.
+  assert.deepEqual(values(new Date(2026, 11, 31, 12)), {
+    today: "2026-12-31", tomorrow: "2027-01-01", weekend: "2027-01-02", "next-week": "2027-01-04",
+  });
+});
+
+test("date chip labels say Today/Tomorrow by the local date and show the year only when needed", async () => {
+  const { formatChipDate } = await import("../src/task-dates.ts");
+  const now = new Date(2026, 10, 28, 23, 45);
+  assert.equal(formatChipDate("", "Date", now), "Date");
+  assert.equal(formatChipDate("2026-11-28", "Date", now), "Today");
+  assert.equal(formatChipDate("2026-11-29", "Deadline", now), "Tomorrow");
+  assert.doesNotMatch(formatChipDate("2026-12-24", "Date", now), /2026/);
+  assert.match(formatChipDate("2027-01-04", "Date", now), /2027/);
+  assert.equal(formatChipDate("not-a-date", "Date", now), "not-a-date");
+});
