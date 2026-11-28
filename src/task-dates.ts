@@ -111,3 +111,60 @@ export function buildTaskDueUpdate(
   }
   return { due };
 }
+
+/** A local calendar date as YYYY-MM-DD (never via UTC, which shifts near midnight). */
+export function localDateValue(date: Date): string {
+  const month = `${date.getMonth() + 1}`.padStart(2, "0");
+  const day = `${date.getDate()}`.padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function parseLocalDate(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return date.getMonth() === Number(match[2]) - 1 ? date : null;
+}
+
+function addDays(date: Date, days: number): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+}
+
+export interface DateShortcut {
+  id: "today" | "tomorrow" | "weekend" | "next-week";
+  label: string;
+  value: string;
+}
+
+/** Todoist-style quick picks: today, tomorrow, the coming Saturday, next Monday. */
+export function dateShortcuts(now = new Date()): DateShortcut[] {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const daysUntil = (weekday: number) => ((weekday - today.getDay() + 7) % 7) || 7;
+  const weekday = (date: Date) => date.toLocaleDateString(undefined, { weekday: "short" });
+  const saturday = addDays(today, daysUntil(6));
+  const monday = addDays(today, daysUntil(1));
+  return [
+    { id: "today", label: `Today (${weekday(today)})`, value: localDateValue(today) },
+    { id: "tomorrow", label: `Tomorrow (${weekday(addDays(today, 1))})`, value: localDateValue(addDays(today, 1)) },
+    // On a Saturday or Sunday the coming Saturday is next weekend's.
+    {
+      id: "weekend",
+      label: `${today.getDay() === 6 || today.getDay() === 0 ? "Next" : "This"} weekend (${weekday(saturday)})`,
+      value: localDateValue(saturday),
+    },
+    { id: "next-week", label: `Next week (${weekday(monday)})`, value: localDateValue(monday) },
+  ];
+}
+
+/** Chip text for a date field: Today, Tomorrow, or a short local date (with year if not this year). */
+export function formatChipDate(value: string, emptyText: string, now = new Date()): string {
+  if (!value) return emptyText;
+  const date = parseLocalDate(value);
+  if (!date) return value;
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (localDateValue(date) === localDateValue(today)) return "Today";
+  if (localDateValue(date) === localDateValue(addDays(today, 1))) return "Tomorrow";
+  return date.toLocaleDateString(undefined, date.getFullYear() === today.getFullYear()
+    ? { month: "short", day: "numeric" }
+    : { month: "short", day: "numeric", year: "numeric" });
+}

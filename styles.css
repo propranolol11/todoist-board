@@ -304,7 +304,6 @@ body.theme-dark .filter-row.selected .filter-icon>svg {
   transition: transform var(--transition-fast);
 }
 
-
 .filter-badge-count {
   position: relative;
   z-index: 2;
@@ -426,7 +425,6 @@ body.theme-dark .queue-wrapper {
   transition: transform 80ms ease-out;
 }
 
-
 /* ========== MODULE: Task ========== */
 /* ========== Enhanced Task Styles ========== */
 /* ================================
@@ -547,7 +545,6 @@ body.theme-dark .queue-wrapper {
   color: #111827;
 }
 
-
 body.theme-dark .todoist-board .task-title {
   color: #f9fafb;
 }
@@ -559,7 +556,6 @@ body.theme-dark .todoist-board .task-title {
     max-height 500ms cubic-bezier(0.33, 1, 0.68, 1),
     opacity 280ms ease-in-out;
 }
-
 
 .todoist-board .task-deadline {
   position: absolute;
@@ -622,7 +618,6 @@ body.tb-has-selected-task .todoist-board .task:not(.selected-task):not(.subtask-
   opacity: 0.5;
   transition: opacity var(--transition-medium);
 }
-
 
 .todoist-board .task-scroll-wrapper {
   display: flex;
@@ -701,7 +696,6 @@ body.tb-has-selected-task .todoist-board .task:not(.selected-task):not(.subtask-
   flex: 0 0 auto;
   min-width: 0;
 }
-
 
 .todoist-board .selected-task .task-content {
   flex: 1 1 auto;
@@ -835,7 +829,6 @@ body.theme-dark input.todoist-checkbox.priority-2 {
     max-height 500ms cubic-bezier(0.33, 1, 0.68, 1),
     opacity 280ms ease-in-out;
 }
-
 
 /* Keep hover effects but don’t overwrite priority colors */
 input.todoist-checkbox:hover {
@@ -1023,7 +1016,6 @@ input.todoist-checkbox::after {
   overflow: visible;
 }
 
-
 .todoist-board .task-metadata>.pill:not(:first-child):not(.deadline-date) {
   position: relative;
   margin-left: 12px;
@@ -1181,10 +1173,6 @@ input.todoist-checkbox::after {
   outline: none;
 }
 
-
-
-
-
 /* ========== Enhanced Deadline Styles ========== */
 .todoist-board .deadline-wrapper {
   display: flex;
@@ -1201,7 +1189,6 @@ input.todoist-checkbox::after {
   margin-bottom: 4px;
   transition: opacity var(--transition-fast);
 }
-
 
 /* ========== MODULE: Toolbar & Chin ========== */
 /* ========== Enhanced Mini Toolbar ========== */
@@ -1258,7 +1245,6 @@ input.todoist-checkbox::after {
   z-index: 100;
   pointer-events: auto;
 }
-
 
 .mini-toolbar-btn {
   background: transparent;
@@ -1565,7 +1551,6 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   transition: transform 80ms ease-out;
 }
 
-
 /* ========== MODULE: Filter Bar ========== */
 /* ========== Enhanced Filter Bar ========== */
 .filter-bar {
@@ -1710,8 +1695,6 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   }
 }
 
-
-
 @keyframes indicator-slide {
   from {
     opacity: 0;
@@ -1817,7 +1800,6 @@ body.theme-dark .task-drag-layer .task-drag-preview {
     background: transparent;
   }
 
-
   .todoist-board .selected-task .task-metadata {
     padding-bottom: 0.5rem;
     margin-bottom: 1rem;
@@ -1887,7 +1869,6 @@ body.theme-dark .task-drag-layer .task-drag-preview {
     transform: translate3d(0, 0, 0);
   }
 
-
   .todoist-board .pill.overdue {
     animation: none;
   }
@@ -1905,8 +1886,6 @@ body.theme-dark .task-drag-layer .task-drag-preview {
   outline: 2px solid #6366f1;
   outline-offset: 2px;
 }
-
-
 
 /* ========== MODULE: Dark Theme ========== */
 body.theme-dark {
@@ -2157,8 +2136,6 @@ body.theme-dark .non-task-note {
   display: none;
 }
 
-
-
 /* ========== Custom Mini Toolbar Layout ========== */
 
 /* ========== Custom Mini Toolbar Layout ========== */
@@ -2198,7 +2175,6 @@ body.theme-dark .non-task-note {
   margin: 0;
   padding: 6px 4px;
 }
-
 
 .selected-task .mini-toolbar-wrapper .circle-btn.delete-btn {
   display: flex;
@@ -2261,7 +2237,6 @@ body.theme-dark .non-task-note {
   padding: 0;
 }
 
-
 .icon-button.refresh-btn.syncing>svg {
   animation: spin 1s linear infinite;
   transform-origin: center;
@@ -2288,7 +2263,6 @@ body.theme-dark .non-task-note {
   display: flex;
   margin-top: 0.5rem;
 }
-
 
 .chin-inner {
   display: none;
@@ -2406,7 +2380,6 @@ body.theme-dark .selected-task .priority-btn .chin-priority-label {
   color: #d1d5db;
 }
 
-
 .todoist-board .selected-task .chin-inner button.chin-btn:hover {
   background: color-mix(in srgb, var(--selected-bg) 55%, var(--background-secondary) 45%);
   border-color: rgba(99, 102, 241, 0.26);
@@ -2464,7 +2437,6 @@ body.theme-dark .todoist-board .selected-task .chin-inner button.chin-btn:hover 
 }
 
 /*=========================== Misc. ===========================*/
-
 
 .selected-task .task-metadata {
   animation: none;
@@ -2548,7 +2520,6 @@ body.theme-dark .todoist-board .selected-task .chin-inner button.chin-btn:hover 
     transform 300ms ease;
   z-index: 0;
 }
-
 
 /* ========== Task Modal: Flatter Things 3 Style ========== */
 .todoist-edit-task-modal .modal-content {
@@ -2836,8 +2807,6 @@ body.theme-dark .add-task-btn {
   }
 }
 
-
-
 /* ========== Subtask Visual Hierarchy ========== */
 /* ========== Subtask Row Compact Design ========== */
 .subtask-wrapper {
@@ -3110,7 +3079,6 @@ body.theme-dark .todoist-board .standalone-subtask-row::after {
   display: none;
 }
 
-
 /* Hide metadata on child tasks (extra safety) */
 .todoist-board .is-child-task .due-inline,
 .todoist-board .is-child-task .project-pill,
@@ -3154,7 +3122,6 @@ body.theme-dark .todoist-board .standalone-subtask-row::after {
 }
 
 /* Subtask checkbox style */
-
 
 /* ========== Custom cursor for task, selected-task, and add-task-btn ========== */
 .todoist-board .task,
@@ -3550,7 +3517,6 @@ body.theme-dark .todoist-board .deadline-inline {
 .todoist-board .list-wrapper:not(.compact-mode) .standalone-subtask-row.is-child-task .labels {
   display: inline-flex;
 }
-
 
 /* ===== Utilities toggled by JS (consolidated) ===== */
 .todoist-board .tb-hidden {
@@ -6801,16 +6767,6 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
   display: block;
 }
 
-.todoist-task-sheet-modal .taskmodal-date-popover-header {
-  align-items: center;
-  display: grid;
-  gap: 8px;
-  grid-template-columns: 32px minmax(0, 1fr) 32px;
-  margin-bottom: 8px;
-}
-
-.todoist-task-sheet-modal .taskmodal-date-nav,
-.todoist-task-sheet-modal .taskmodal-date-day,
 .todoist-task-sheet-modal .taskmodal-date-today {
   background: transparent;
   border: 0;
@@ -6819,68 +6775,8 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
   cursor: pointer;
 }
 
-.todoist-task-sheet-modal .taskmodal-date-nav {
-  align-items: center;
-  border-radius: 6px;
-  display: inline-flex;
-  height: 32px;
-  justify-content: center;
-  padding: 0;
-  width: 32px;
-}
-
-.todoist-task-sheet-modal .taskmodal-date-month {
-  color: var(--text-normal);
-  font-size: 0.95rem;
-  font-weight: 650;
-  text-align: center;
-}
-
-.todoist-task-sheet-modal .taskmodal-date-weekdays,
-.todoist-task-sheet-modal .taskmodal-date-grid {
-  display: grid;
-  gap: 2px;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-}
-
-.todoist-task-sheet-modal .taskmodal-date-weekdays {
-  color: var(--text-muted);
-  font-size: 0.72rem;
-  font-weight: 650;
-  margin-bottom: 4px;
-  text-align: center;
-}
-
-.todoist-task-sheet-modal .taskmodal-date-day {
-  border-radius: 6px;
-  font-size: 0.9rem;
-  height: 34px;
-  padding: 0;
-}
-
-.todoist-task-sheet-modal .taskmodal-date-day.is-muted {
-  color: var(--text-faint);
-}
-
-.todoist-task-sheet-modal .taskmodal-date-day.is-today {
-  color: var(--todoist-red);
-  font-weight: 700;
-}
-
-.todoist-task-sheet-modal .taskmodal-date-day.is-selected {
-  background: var(--todoist-red);
-  color: white;
-  font-weight: 700;
-}
-
-.todoist-task-sheet-modal .taskmodal-date-nav:hover,
-.todoist-task-sheet-modal .taskmodal-date-day:hover,
 .todoist-task-sheet-modal .taskmodal-date-today:hover {
   background: var(--background-modifier-hover);
-}
-
-.todoist-task-sheet-modal .taskmodal-date-day.is-selected:hover {
-  background: var(--todoist-red);
 }
 
 .todoist-task-sheet-modal .taskmodal-date-popover-footer {
@@ -6891,17 +6787,12 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
   padding-top: 8px;
 }
 
-.todoist-task-sheet-modal .taskmodal-date-cancel,
 .todoist-task-sheet-modal .taskmodal-date-today {
   border-radius: 6px;
   font-size: 0.86rem;
   font-weight: 650;
   height: 30px;
   padding: 0 10px;
-}
-
-.todoist-task-sheet-modal .taskmodal-date-cancel {
-  color: var(--text-muted);
 }
 
 .todoist-task-sheet-modal .taskmodal-date-today {
@@ -6963,43 +6854,6 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
   padding: 0;
   text-align: left;
   width: auto;
-}
-
-.todoist-task-sheet-modal .taskmodal-priority-menu {
-  background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 8px;
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16);
-  display: none;
-  left: 0;
-  min-width: 132px;
-  padding: 4px;
-  position: absolute;
-  top: calc(100% + 6px);
-  z-index: 20;
-}
-
-.todoist-task-sheet-modal .taskmodal-priority-menu.is-open {
-  display: grid;
-  gap: 2px;
-}
-
-.todoist-task-sheet-modal .taskmodal-priority-option {
-  align-items: center;
-  background: transparent;
-  border: 0;
-  border-radius: 6px;
-  color: var(--text-normal);
-  cursor: pointer;
-  display: flex;
-  font-size: 0.9rem;
-  height: 34px;
-  padding: 0 10px;
-  text-align: left;
-}
-
-.todoist-task-sheet-modal .taskmodal-priority-option:hover {
-  background: var(--background-modifier-hover);
 }
 
 .todoist-task-sheet-modal .taskmodal-chip-icon {
@@ -7417,9 +7271,7 @@ body .todoist-board .list-toolbar .filter-row-wrapper button.filter-row:focus-vi
     top: auto;
   }
 
-  .todoist-task-sheet-modal .taskmodal-date-day {
-    height: 32px;
-  }
+  
 
   .todoist-task-sheet-modal .taskmodal-footer-row {
     align-items: center;
@@ -8048,4 +7900,33 @@ body.theme-dark .sort-btn {
 
 .todoist-board .tb-group-body {
   padding-top: 0.15rem;
+}
+
+/* ========== Task sheet: native date pickers ========== */
+/* Mobile: the real <input type="date"> covers the chip, so a tap opens the OS
+   picker (iOS calendar / Android date dialog). It stays invisible. */
+.todoist-task-sheet-modal .taskmodal-date-anchor.is-native-tap .taskmodal-date-chip-native,
+.todoist-task-sheet-modal .taskmodal-date-anchor.is-native-tap .taskmodal-deadline-chip-native {
+  pointer-events: auto;
+  right: 0;
+  bottom: 0;
+  width: auto;
+  height: auto;
+  min-height: 100%;
+  z-index: 3;
+  font-size: 16px; /* below 16px iOS zooms the page when the picker opens */
+  color: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* With a value, leave the clear (×) button at the chip's end tappable. */
+.todoist-task-sheet-modal .taskmodal-date-anchor.is-native-tap.has-value .taskmodal-date-chip-native,
+.todoist-task-sheet-modal .taskmodal-date-anchor.is-native-tap.has-value .taskmodal-deadline-chip-native {
+  right: 30px;
+}
+
+.todoist-task-sheet-modal .taskmodal-date-anchor.is-native-tap .taskmodal-chip-clear {
+  position: relative;
+  z-index: 4;
 }

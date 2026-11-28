@@ -1,4 +1,5 @@
-import { App, Modal, setIcon } from "obsidian";
+import { App, Menu, Modal, Platform, setIcon } from "obsidian";
+import { dateShortcuts, formatChipDate } from "../task-dates";
 import { TODOIST_COLORS, TODOIST_COLORS_NUM } from "../constants";
 import { clearEl } from "../dom";
 import { obsidianUrisToWikilinks } from "../obsidian-links";
@@ -242,39 +243,6 @@ export class TaskSheetModal extends Modal {
     }, { passive: true });
   }
 
-  private parseDateValue(value: string): Date | null {
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-    if (!match) return null;
-    const year = Number(match[1]);
-    const month = Number(match[2]) - 1;
-    const day = Number(match[3]);
-    const date = new Date(year, month, day);
-    if (date.getFullYear() !== year || date.getMonth() !== month || date.getDate() !== day) return null;
-    return date;
-  }
-
-  private toDateValue(date: Date): string {
-    const month = `${date.getMonth() + 1}`.padStart(2, "0");
-    const day = `${date.getDate()}`.padStart(2, "0");
-    return `${date.getFullYear()}-${month}-${day}`;
-  }
-
-  private dispatchInputChange(input: HTMLInputElement) {
-    const EventCtor = input.ownerDocument.defaultView?.Event ?? Event;
-    input.dispatchEvent(new EventCtor("change", { bubbles: true }));
-  }
-
-  private sameDay(a: Date, b: Date): boolean {
-    return a.getFullYear() === b.getFullYear()
-      && a.getMonth() === b.getMonth()
-      && a.getDate() === b.getDate();
-  }
-
-  private initialCalendarMonth(value: string): Date {
-    const selected = this.parseDateValue(value) ?? new Date();
-    return new Date(selected.getFullYear(), selected.getMonth(), 1);
-  }
-
   private closeDatePopovers(except?: HTMLElement) {
     this.contentEl.querySelectorAll<HTMLElement>(".taskmodal-date-popover.is-open").forEach((popover) => {
       if (popover === except) return;
@@ -285,111 +253,123 @@ export class TaskSheetModal extends Modal {
     });
   }
 
-  private openDatePopover(anchor: HTMLElement, popover: HTMLElement, input: HTMLInputElement, monthState: { value: Date }) {
-    const willOpen = !popover.classList.contains("is-open");
-    this.closeDatePopovers(popover);
-    anchor.classList.toggle("is-open", willOpen);
-    popover.classList.toggle("is-open", willOpen);
-    if (willOpen) {
-      monthState.value = this.initialCalendarMonth(input.value);
-      this.renderDatePopover(anchor, popover, input, monthState);
-    }
-    this.restoreTextFocus();
+  /** Hide the on-screen keyboard (mobile) so a picker or sheet is not covered by it. */
+  private dismissKeyboard() {
+    const active = this.containerEl.ownerDocument.activeElement;
+    if (active instanceof HTMLElement && this.contentEl.contains(active)) active.blur();
   }
 
-  private renderDatePopover(anchor: HTMLElement, popover: HTMLElement, input: HTMLInputElement, monthState: { value: Date }) {
-    clearEl(popover);
-    if (!popover.dataset.keyboardGuardInstalled) {
-      ["pointerdown", "mousedown", "touchstart", "click"].forEach((eventName) => {
-        popover.addEventListener(eventName, (event) => event.stopPropagation());
-      });
-      popover.dataset.keyboardGuardInstalled = "true";
-    }
-    const selectedDate = this.parseDateValue(input.value);
-    const today = new Date();
-    const monthStart = new Date(monthState.value.getFullYear(), monthState.value.getMonth(), 1);
-    const firstGridDay = new Date(monthStart);
-    firstGridDay.setDate(1 - monthStart.getDay());
-
-    const header = popover.createDiv({ cls: "taskmodal-date-popover-header" });
-    const prevButton = header.createEl("button", { cls: "taskmodal-date-nav", type: "button" });
-    setIcon(prevButton, "chevron-left");
-    header.createDiv({
-      cls: "taskmodal-date-month",
-      text: monthStart.toLocaleDateString(undefined, { month: "long", year: "numeric" }),
+  /**
+   * A date chip backed by a real <input type="date">.
+   * Mobile: the input covers the chip, so a tap opens the OS date picker
+   * directly (iOS calendar, Android date dialog). Desktop: the chip opens a
+   * menu of quick picks plus "Pick a date…", which shows the native calendar.
+   */
+  private createDateChip(chipRow: HTMLElement, visible: boolean, config: {
+    value: string;
+    icon: string;
+    emptyText: string;
+    fieldName: string;
+    clearText: string;
+    chipClass: string;
+    inputClass: string;
+  }): HTMLInputElement {
+    const ownerDocument = this.containerEl.ownerDocument;
+    const anchor = visible ? chipRow.createDiv({ cls: "taskmodal-date-anchor" }) : ownerDocument.adoptNode(createDiv());
+    const input = anchor.createEl("input", {
+      cls: `taskmodal-date-input ${config.inputClass}`,
+      type: "date",
+      value: config.value,
     });
-    const nextButton = header.createEl("button", { cls: "taskmodal-date-nav", type: "button" });
-    setIcon(nextButton, "chevron-right");
+    if (!visible) return input;
 
-    const moveMonth = (offset: number) => {
-      monthState.value = new Date(monthState.value.getFullYear(), monthState.value.getMonth() + offset, 1);
-      this.renderDatePopover(anchor, popover, input, monthState);
-      this.restoreTextFocus();
-      this.restoreTextFocus(80);
+    const nativeTap = Platform.isMobile;
+    anchor.toggleClass("is-native-tap", nativeTap);
+    input.setAttribute("aria-label", config.fieldName);
+    if (!nativeTap) input.tabIndex = -1;
+
+    const chip = anchor.createEl("button", { cls: `taskmodal-chip ${config.chipClass}`, type: "button" });
+    const icon = chip.createSpan({ cls: "taskmodal-chip-icon" });
+    setIcon(icon, config.icon);
+    const text = chip.createSpan({ cls: "taskmodal-chip-text" });
+    const clear = chip.createSpan({ cls: "taskmodal-chip-clear", attr: { role: "button", "aria-label": config.clearText } });
+    setIcon(clear, "x");
+
+    const sync = () => {
+      text.textContent = formatChipDate(input.value, config.emptyText);
+      chip.toggleClass("has-value", Boolean(input.value));
+      anchor.toggleClass("has-value", Boolean(input.value));
+      chip.setAttribute("aria-label", input.value ? `${config.fieldName} ${text.textContent}` : `Set ${config.fieldName.toLowerCase()}`);
     };
+    const setValue = (value: string) => {
+      input.value = value;
+      sync();
+    };
+    input.addEventListener("change", sync);
+    input.addEventListener("input", sync);
 
-    [prevButton, nextButton].forEach((button) => this.keepKeyboardOnPointerDown(button));
-    prevButton.onclick = (event) => {
+    if (!nativeTap) this.keepKeyboardOnPointerDown(clear);
+    clear.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      moveMonth(-1);
-    };
-    nextButton.onclick = (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      moveMonth(1);
-    };
-
-    const weekdays = popover.createDiv({ cls: "taskmodal-date-weekdays" });
-    ["S", "M", "T", "W", "T", "F", "S"].forEach((day) => {
-      weekdays.createSpan({ text: day });
+      setValue("");
     });
 
-    const grid = popover.createDiv({ cls: "taskmodal-date-grid" });
-    for (let index = 0; index < 42; index += 1) {
-      const date = new Date(firstGridDay);
-      date.setDate(firstGridDay.getDate() + index);
-      const button = grid.createEl("button", {
-        cls: "taskmodal-date-day",
-        text: String(date.getDate()),
-        type: "button",
-      });
-      button.classList.toggle("is-muted", date.getMonth() !== monthStart.getMonth());
-      button.classList.toggle("is-today", this.sameDay(date, today));
-      button.classList.toggle("is-selected", !!selectedDate && this.sameDay(date, selectedDate));
-      this.keepKeyboardOnPointerDown(button);
-      button.onclick = (event) => {
+    if (!nativeTap) {
+      this.keepKeyboardOnPointerDown(chip);
+      chip.onclick = (event) => {
         event.preventDefault();
         event.stopPropagation();
-        input.value = this.toDateValue(date);
-        this.dispatchInputChange(input);
-        popover.classList.remove("is-open");
-        anchor.classList.remove("is-open");
-        this.restoreTextFocus();
+        this.closeDatePopovers();
+        const menu = new Menu();
+        const shortcutIcons: Record<string, string> = {
+          today: "calendar-check",
+          tomorrow: "sunrise",
+          weekend: "sofa",
+          "next-week": "calendar-plus",
+        };
+        for (const shortcut of dateShortcuts()) {
+          menu.addItem((item) => item
+            .setTitle(shortcut.label)
+            .setIcon(shortcutIcons[shortcut.id])
+            .setChecked(input.value === shortcut.value)
+            .onClick(() => {
+              setValue(shortcut.value);
+              this.restoreTextFocus();
+            }));
+        }
+        menu.addSeparator();
+        menu.addItem((item) => item
+          .setTitle("Pick a date…")
+          .setIcon("calendar-search")
+          .onClick(() => this.showDatePicker(input)));
+        if (input.value) {
+          menu.addItem((item) => item
+            .setTitle(config.clearText)
+            .setIcon("x-circle")
+            .onClick(() => {
+              setValue("");
+              this.restoreTextFocus();
+            }));
+        }
+        const rect = chip.getBoundingClientRect();
+        menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
       };
     }
+    sync();
+    return input;
+  }
 
-    const footer = popover.createDiv({ cls: "taskmodal-date-popover-footer" });
-    const cancelButton = footer.createEl("button", { cls: "taskmodal-date-cancel", text: "Cancel", type: "button" });
-    const todayButton = footer.createEl("button", { cls: "taskmodal-date-today", text: "Today", type: "button" });
-    this.keepKeyboardOnPointerDown(cancelButton);
-    this.keepKeyboardOnPointerDown(todayButton);
-    cancelButton.onclick = (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      popover.classList.remove("is-open");
-      anchor.classList.remove("is-open");
-      this.restoreTextFocus();
-    };
-    todayButton.onclick = (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      input.value = this.toDateValue(new Date());
-      this.dispatchInputChange(input);
-      popover.classList.remove("is-open");
-      anchor.classList.remove("is-open");
-      this.restoreTextFocus();
-    };
+  /** The browser/OS calendar for a date input (Chromium/Electron support showPicker). */
+  private showDatePicker(input: HTMLInputElement) {
+    try {
+      input.showPicker();
+      return;
+    } catch {
+      // Older engines: focusing and clicking the input opens its picker.
+    }
+    input.focus();
+    input.click();
   }
 
   private renderForm() {
@@ -525,21 +505,6 @@ export class TaskSheetModal extends Modal {
     });
     const wrapper = ownerDocument.adoptNode(createDiv({ cls: "taskmodal-wrapper" }));
 
-    const formatDueText = (value: string) => {
-      if (!value) return "Date";
-      const today = new Date();
-      const todayIso = today.toISOString().slice(0, 10);
-      if (value === todayIso) return "Today";
-      const parsed = new Date(`${value}T00:00:00`);
-      if (Number.isNaN(parsed.getTime())) return value;
-      return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-    };
-
-    const formatDeadlineText = (value: string) => {
-      if (!value) return "Deadline";
-      return formatDueText(value);
-    };
-
     const priorityLabel = (priority: number) => {
       const safePriority = Number(priority) || 1;
       if (safePriority === 4) return "P1";
@@ -582,51 +547,15 @@ export class TaskSheetModal extends Modal {
 
     const chipRow = wrapper.createDiv({ cls: "taskmodal-chip-row" });
 
-    const dueAnchor = visibleFields.dueDate
-      ? chipRow.createDiv({ cls: "taskmodal-date-anchor" })
-      : ownerDocument.adoptNode(createDiv());
-    const dueInput = dueAnchor.createEl("input", {
-      cls: "taskmodal-date-input taskmodal-date-chip-native",
-      type: "date",
+    const dueInput = this.createDateChip(chipRow, Boolean(visibleFields.dueDate), {
       value: fields.due ?? "",
+      icon: "calendar",
+      emptyText: "Date",
+      fieldName: "Date",
+      clearText: "No date",
+      chipClass: "taskmodal-date-chip",
+      inputClass: "taskmodal-date-chip-native",
     });
-    const duePopover = visibleFields.dueDate
-      ? dueAnchor.createDiv({ cls: "taskmodal-date-popover" })
-      : ownerDocument.adoptNode(createDiv());
-    const dueMonthState = { value: this.initialCalendarMonth(fields.due ?? "") };
-
-    if (visibleFields.dueDate) {
-      const dueChip = dueAnchor.createEl("button", { cls: "taskmodal-chip taskmodal-date-chip" });
-      dueChip.type = "button";
-      const dueIcon = dueChip.createSpan({ cls: "taskmodal-chip-icon" });
-      setIcon(dueIcon, "calendar");
-      const dueText = dueChip.createSpan({ cls: "taskmodal-chip-text" });
-      const dueClear = dueChip.createSpan({ cls: "taskmodal-chip-clear" });
-      setIcon(dueClear, "x");
-
-      const syncDueChip = () => {
-        dueText.textContent = formatDueText(dueInput.value);
-        dueChip.classList.toggle("has-value", !!dueInput.value);
-        dueChip.setAttribute("aria-label", dueInput.value ? `Date ${dueText.textContent}` : "Set date");
-      };
-
-      this.keepKeyboardOnPointerDown(dueChip);
-      dueChip.onclick = (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        this.openDatePopover(dueAnchor, duePopover, dueInput, dueMonthState);
-      };
-      dueClear.onclick = (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        dueInput.value = "";
-        syncDueChip();
-        this.restoreTextFocus();
-      };
-      this.keepKeyboardOnPointerDown(dueClear);
-      dueInput.addEventListener("change", syncDueChip);
-      syncDueChip();
-    }
 
     const repeatsAnchor = visibleFields.repeats
       ? chipRow.createDiv({ cls: "taskmodal-date-anchor taskmodal-repeats-anchor" })
@@ -743,51 +672,15 @@ export class TaskSheetModal extends Modal {
       }
     }
 
-    const deadlineAnchor = visibleFields.deadline
-      ? chipRow.createDiv({ cls: "taskmodal-date-anchor" })
-      : ownerDocument.adoptNode(createDiv());
-    const deadlineInput = deadlineAnchor.createEl("input", {
-      cls: "taskmodal-date-input taskmodal-deadline-chip-native",
-      type: "date",
+    const deadlineInput = this.createDateChip(chipRow, Boolean(visibleFields.deadline), {
       value: fields.deadline ?? "",
+      icon: "target",
+      emptyText: "Deadline",
+      fieldName: "Deadline",
+      clearText: "No deadline",
+      chipClass: "taskmodal-deadline-chip",
+      inputClass: "taskmodal-deadline-chip-native",
     });
-    const deadlinePopover = visibleFields.deadline
-      ? deadlineAnchor.createDiv({ cls: "taskmodal-date-popover taskmodal-date-popover-right" })
-      : ownerDocument.adoptNode(createDiv());
-    const deadlineMonthState = { value: this.initialCalendarMonth(fields.deadline ?? "") };
-
-    if (visibleFields.deadline) {
-      const deadlineChip = deadlineAnchor.createEl("button", { cls: "taskmodal-chip taskmodal-deadline-chip" });
-      deadlineChip.type = "button";
-      const deadlineIcon = deadlineChip.createSpan({ cls: "taskmodal-chip-icon" });
-      setIcon(deadlineIcon, "target");
-      const deadlineText = deadlineChip.createSpan({ cls: "taskmodal-chip-text" });
-      const deadlineClear = deadlineChip.createSpan({ cls: "taskmodal-chip-clear" });
-      setIcon(deadlineClear, "x");
-
-      const syncDeadlineChip = () => {
-        deadlineText.textContent = formatDeadlineText(deadlineInput.value);
-        deadlineChip.classList.toggle("has-value", !!deadlineInput.value);
-        deadlineChip.setAttribute("aria-label", deadlineInput.value ? `Deadline ${deadlineText.textContent}` : "Set deadline");
-      };
-
-      this.keepKeyboardOnPointerDown(deadlineChip);
-      deadlineChip.onclick = (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        this.openDatePopover(deadlineAnchor, deadlinePopover, deadlineInput, deadlineMonthState);
-      };
-      deadlineClear.onclick = (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        deadlineInput.value = "";
-        syncDeadlineChip();
-        this.restoreTextFocus();
-      };
-      this.keepKeyboardOnPointerDown(deadlineClear);
-      deadlineInput.addEventListener("change", syncDeadlineChip);
-      syncDeadlineChip();
-    }
 
     const priorityField = visibleFields.priority
       ? chipRow.createDiv({ cls: "taskmodal-priority-field" })
@@ -801,41 +694,35 @@ export class TaskSheetModal extends Modal {
       : ownerDocument.adoptNode(createEl("button"));
     priorityButton.type = "button";
     const prioritySelect = priorityField.createEl("input", { cls: "taskmodal-priority-value", type: "hidden" });
-    const priorityMenu = visibleFields.priority
-      ? priorityField.createDiv({ cls: "taskmodal-priority-menu" })
-      : ownerDocument.adoptNode(createDiv());
-    [
-      { value: "1", label: "Priority" },
-      { value: "4", label: "P1" },
-      { value: "3", label: "P2" },
-      { value: "2", label: "P3" },
-    ].forEach((optionData) => {
-      const option = priorityMenu.createEl("button", { cls: "taskmodal-priority-option", text: optionData.label });
-      option.type = "button";
-      option.dataset.value = optionData.value;
-      this.keepKeyboardOnPointerDown(option);
-      option.onclick = (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        prioritySelect.value = optionData.value;
-        priorityField.setAttribute("data-priority", prioritySelect.value);
-        priorityButton.textContent = priorityLabel(Number(prioritySelect.value));
-        priorityButton.setAttribute("aria-label", priorityLabel(Number(prioritySelect.value)));
-        priorityMenu.classList.remove("is-open");
-        this.restoreTextFocus();
-      };
-    });
-    priorityField.setAttribute("data-priority", String(fields.priority ?? 1));
-    prioritySelect.value = String(fields.priority ?? 1);
+    const setPriority = (value: number) => {
+      prioritySelect.value = String(value);
+      priorityField.setAttribute("data-priority", prioritySelect.value);
+      priorityButton.textContent = priorityLabel(value);
+      priorityButton.setAttribute("aria-label", value > 1 ? `Priority ${priorityLabel(value)}` : "Set priority");
+    };
+    setPriority(Number(fields.priority ?? 1) || 1);
     if (visibleFields.priority) {
-      priorityButton.textContent = priorityLabel(Number(prioritySelect.value));
-      priorityButton.setAttribute("aria-label", priorityLabel(Number(prioritySelect.value)));
-      this.keepKeyboardOnPointerDown(priorityButton);
+      priorityButton.setAttribute("aria-haspopup", "menu");
+      if (!Platform.isMobile) this.keepKeyboardOnPointerDown(priorityButton);
       priorityButton.onclick = (event) => {
         event.preventDefault();
         event.stopPropagation();
-        priorityMenu.classList.toggle("is-open");
-        this.restoreTextFocus();
+        // Obsidian's menu: a popover on desktop, a bottom sheet on mobile.
+        if (Platform.isMobile) this.dismissKeyboard();
+        const current = Number(prioritySelect.value) || 1;
+        const menu = new Menu();
+        for (const value of [4, 3, 2, 1]) {
+          menu.addItem((item) => item
+            .setTitle(`Priority ${5 - value}`)
+            .setIcon("flag")
+            .setChecked(value === current)
+            .onClick(() => {
+              setPriority(value);
+              if (!Platform.isMobile) this.restoreTextFocus();
+            }));
+        }
+        const rect = priorityButton.getBoundingClientRect();
+        menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
       };
     }
 
@@ -962,9 +849,6 @@ export class TaskSheetModal extends Modal {
       }
       if (!(event.target as HTMLElement).closest(".taskmodal-label-anchor")) {
         labelAnchor.classList.remove("is-open");
-      }
-      if (!(event.target as HTMLElement).closest(".taskmodal-priority-field")) {
-        priorityMenu.classList.remove("is-open");
       }
     });
 
