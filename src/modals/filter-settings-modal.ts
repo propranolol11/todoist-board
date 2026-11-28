@@ -27,17 +27,6 @@ const FILTER_ICON_COLORS = [
   "#748FFC", "#9775FA", "#DA77F2", "#F783AC", "#FF8787", "#FF9F40",
 ];
 
-let nextFilterFieldId = 0;
-
-function addFieldLabel(cell: HTMLElement, text: string, control?: HTMLElement) {
-  const label = cell.createEl(control ? "label" : "span", { cls: "settings-field-label", text });
-  if (control) {
-    control.id = `todoist-filter-field-${++nextFilterFieldId}`;
-    label.setAttribute("for", control.id);
-  }
-  cell.prepend(label);
-}
-
 const OBSIDIAN_ICONS = [
   "check", "calendar", "star", "heart", "search", "plus", "trash", "pencil", "folder", "document",
   "file-plus", "anchor", "zap", "settings", "book-open", "box", "bug", "camera", "cast", "cloud",
@@ -55,8 +44,8 @@ const OBSIDIAN_ICONS = [
 export function openFilterSettingsModal(options: FilterSettingsModalOptions) {
   const { app, settings } = options;
   const modal = new Modal(app);
-  modal.containerEl.classList.add("settings-modal", "todoist-settings-modal");
-  modal.titleEl.setText("Customize toolbar filters");
+  modal.containerEl.classList.add("todoist-settings-modal");
+  modal.titleEl.setText("Toolbar filters");
 
   if (!settings.filters) settings.filters = [];
   if (settings.filters.length === 0) {
@@ -66,46 +55,43 @@ export function openFilterSettingsModal(options: FilterSettingsModalOptions) {
   const renderSettingsUI = () => {
     const container = modal.contentEl;
     clearEl(container);
+    container.addClass("tb-fe");
 
-    const table = container.createEl("table", { cls: "settings-filter-table" });
-    const header = table.createEl("thead").createEl("tr");
-    ["", "Icon", "Title", "Todoist filter", "Default", ""].forEach((text) => {
-      header.createEl("th", { text });
+    container.createEl("p", {
+      cls: "tb-fe-hint",
+      text: "Each filter is a tab in the sidebar toolbar. Tap an icon to change it.",
     });
 
-    const tbody = table.createEl("tbody");
+    const list = container.createDiv({ cls: "tb-fe-list" });
+    settings.filters!.forEach((filter, index) => {
+      renderFilterCard(list, filter, index, settings, renderSettingsUI);
+    });
 
-    const renderFilterRow = (filter: ToolbarFilter, index: number) => {
-      const currentFilter = settings.filters![index];
-      const row = tbody.createEl("tr");
-      row.dataset.index = String(index);
-
-      renderDragHandle(row, tbody, index, settings, renderSettingsUI);
-      renderIconPicker(row, filter, currentFilter);
-      renderTitleInput(row, filter);
-      renderFilterInput(row, filter);
-      renderDefaultToggle(row, index, filter, settings, renderSettingsUI);
-      renderDeleteButton(row, index, settings, renderSettingsUI);
-    };
-
-    settings.filters!.forEach((filter, index) => renderFilterRow(filter, index));
-
-    const footer = container.createDiv({ cls: "settings-filter-footer" });
-    const addRow = footer.createDiv({ cls: "settings-action-row" });
-    const addButton = addRow.createEl("button", { cls: "settings-add-filter-btn" });
-    const addIcon = addButton.createSpan();
-    setIcon(addIcon, "plus");
-    addButton.append("Add Filter");
+    const addButton = container.createEl("button", { cls: "tb-fe-add", attr: { type: "button" } });
+    setIcon(addButton.createSpan({ cls: "tb-fe-btn-icon" }), "plus");
+    addButton.append("Add filter");
     addButton.onclick = () => {
-      const newFilter = { icon: "help-circle", title: "", filter: "" };
-      settings.filters!.push(newFilter);
+      settings.filters!.push({ icon: "star", title: "", filter: "" });
       renderSettingsUI();
+      const inputs = container.querySelectorAll<HTMLInputElement>(".tb-fe-title");
+      inputs[inputs.length - 1]?.focus();
     };
 
-    const saveRow = footer.createDiv({ cls: "settings-save-row" });
-    const saveButton = saveRow.createEl("button", { cls: "settings-save-btn", text: "Save" });
+    const footer = container.createDiv({ cls: "tb-fe-footer" });
+    const clearCacheButton = footer.createEl("button", { cls: "tb-fe-clear", attr: { type: "button" } });
+    setIcon(clearCacheButton.createSpan({ cls: "tb-fe-btn-icon" }), "rotate-ccw");
+    clearCacheButton.append("Clear cache");
+    clearCacheButton.onclick = () => {
+      options.onClearCache();
+      new Notice("Todoist task cache cleared. Plugin will re-fetch data.");
+    };
+
+    const saveButton = footer.createEl("button", { cls: "tb-fe-save mod-cta", text: "Save", attr: { type: "button" } });
     saveButton.onclick = async () => {
-      readFilterInputs(modal, settings);
+      settings.filters!.forEach((filter) => {
+        filter.title = (filter.title || "").trim();
+        filter.filter = typeof filter.filter === "string" ? filter.filter.trim() : filter.filter;
+      });
       if (!settings.filters!.some((filter) => filter.isDefault)) {
         settings.filters![0].isDefault = true;
       }
@@ -119,65 +105,118 @@ export function openFilterSettingsModal(options: FilterSettingsModalOptions) {
       modal.close();
       window.setTimeout(() => options.onRerenderCodeBlocks(), 100);
     };
-
-    const clearCacheButton = saveRow.createEl("button");
-    clearCacheButton.addClass("clear-cache-btn");
-    const clearCacheIcon = clearCacheButton.createSpan();
-    clearCacheIcon.addClass("tb-mr-6");
-    setIcon(clearCacheIcon, "x-circle");
-    clearCacheButton.append("Clear Cache");
-    clearCacheButton.onclick = () => {
-      options.onClearCache();
-      new Notice("Todoist task cache cleared. Plugin will re-fetch data.");
-    };
-
-    modal.containerEl.addEventListener("mousedown", (event: MouseEvent) => {
-      modal.containerEl.querySelectorAll(".icon-picker-wrapper.visible").forEach((element) => {
-        const trigger = element.previousElementSibling;
-        if (!element.contains(event.target as Node) && !trigger?.contains(event.target as Node)) {
-          element.classList.remove("visible");
-        }
-      });
-    });
   };
+
+  // Close an open icon picker when tapping anywhere else.
+  modal.containerEl.addEventListener("mousedown", (event: MouseEvent) => {
+    modal.containerEl.querySelectorAll(".icon-picker-wrapper.visible").forEach((element) => {
+      const trigger = element.previousElementSibling;
+      if (!element.contains(event.target as Node) && !trigger?.contains(event.target as Node)) {
+        element.classList.remove("visible");
+      }
+    });
+  });
 
   renderSettingsUI();
   modal.open();
 }
 
-function renderDragHandle(
-  row: HTMLTableRowElement,
-  tbody: HTMLTableSectionElement,
+function renderFilterCard(
+  list: HTMLElement,
+  filter: ToolbarFilter,
   index: number,
   settings: TodoistBoardSettings,
   rerender: () => void,
 ) {
-  const dragCell = row.createEl("td", { cls: "settings-drag-cell" });
-  const dragHandle = dragCell.createEl("button", { cls: "settings-drag-handle" });
-  dragHandle.type = "button";
+  const card = list.createDiv({ cls: "tb-fe-card" });
+  card.dataset.index = String(index);
+  if (filter.isDefault) card.addClass("is-default");
+
+  const top = card.createDiv({ cls: "tb-fe-card-top" });
+  renderDragHandle(top, card, list, index, settings, rerender);
+  renderIconPicker(top, card, filter);
+
+  const titleInput = top.createEl("input", {
+    type: "text",
+    cls: "tb-fe-title",
+    attr: { placeholder: "Name", "aria-label": "Filter name" },
+  });
+  titleInput.value = filter.title || "";
+  titleInput.oninput = () => {
+    filter.title = titleInput.value;
+  };
+
+  const defaultLabel = top.createEl("label", { cls: "tb-fe-default" });
+  const defaultInput = defaultLabel.createEl("input", { type: "radio" });
+  defaultInput.name = "todoist-default-filter";
+  defaultInput.checked = !!filter.isDefault;
+  defaultLabel.createSpan({ text: "Default" });
+  defaultLabel.title = "Open this filter first";
+  defaultInput.onchange = () => {
+    settings.filters!.forEach((item, filterIndex) => {
+      item.isDefault = filterIndex === index;
+    });
+    rerender();
+  };
+
+  const deleteButton = top.createEl("button", { cls: "tb-fe-delete", attr: { type: "button" } });
+  setIcon(deleteButton, "trash-2");
+  deleteButton.setAttribute("aria-label", `Delete ${filter.title || "filter"}`);
+  deleteButton.disabled = settings.filters!.length <= 1;
+  deleteButton.onclick = () => {
+    settings.filters!.splice(index, 1);
+    rerender();
+  };
+
+  const queryInput = card.createEl("input", {
+    type: "text",
+    cls: "tb-fe-query",
+    attr: {
+      placeholder: "Todoist filter query",
+      "aria-label": "Todoist filter query",
+      autocapitalize: "off",
+      autocorrect: "off",
+      spellcheck: "false",
+    },
+  });
+  queryInput.value = typeof filter.filter === "string" ? filter.filter : JSON.stringify(filter.filter ?? {});
+  queryInput.oninput = () => {
+    filter.filter = queryInput.value;
+  };
+}
+
+function renderDragHandle(
+  parent: HTMLElement,
+  card: HTMLElement,
+  list: HTMLElement,
+  index: number,
+  settings: TodoistBoardSettings,
+  rerender: () => void,
+) {
+  const dragHandle = parent.createEl("button", { cls: "tb-fe-handle", attr: { type: "button" } });
   dragHandle.draggable = true;
   dragHandle.setAttribute("aria-label", "Drag to reorder filter");
   setIcon(dragHandle, "grip-vertical");
 
   dragHandle.addEventListener("dragstart", (event: DragEvent) => {
     event.dataTransfer?.setData("text/plain", String(index));
-    event.dataTransfer?.setDragImage(row, 16, 16);
+    event.dataTransfer?.setDragImage(card, 16, 16);
     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
-    row.classList.add("is-dragging");
+    card.classList.add("is-dragging");
   });
   dragHandle.addEventListener("dragend", () => {
-    row.classList.remove("is-dragging");
-    tbody.querySelectorAll(".is-drag-over").forEach((element) => element.classList.remove("is-drag-over"));
+    card.classList.remove("is-dragging");
+    list.querySelectorAll(".is-drag-over").forEach((element) => element.classList.remove("is-drag-over"));
   });
-  row.addEventListener("dragover", (event: DragEvent) => {
+  card.addEventListener("dragover", (event: DragEvent) => {
     event.preventDefault();
-    row.classList.add("is-drag-over");
+    card.classList.add("is-drag-over");
     if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
   });
-  row.addEventListener("dragleave", () => row.classList.remove("is-drag-over"));
-  row.addEventListener("drop", (event: DragEvent) => {
+  card.addEventListener("dragleave", () => card.classList.remove("is-drag-over"));
+  card.addEventListener("drop", (event: DragEvent) => {
     event.preventDefault();
-    row.classList.remove("is-drag-over");
+    card.classList.remove("is-drag-over");
     const from = Number(event.dataTransfer?.getData("text/plain"));
     const to = index;
     if (!Number.isInteger(from) || from === to) return;
@@ -187,18 +226,19 @@ function renderDragHandle(
   });
 }
 
-function renderIconPicker(row: HTMLTableRowElement, filter: ToolbarFilter, currentFilter: ToolbarFilter) {
-  const iconCell = row.createEl("td");
+function renderIconPicker(parent: HTMLElement, card: HTMLElement, filter: ToolbarFilter) {
+  const iconCell = parent.createDiv({ cls: "tb-fe-icon-cell" });
   if (filter.color) iconCell.style.setProperty("--filter-icon-color", filter.color);
-  const iconTrigger = iconCell.createDiv({ cls: "icon-trigger" });
-  addFieldLabel(iconCell, "Icon");
-  clearEl(iconTrigger);
+  const iconTrigger = iconCell.createEl("button", {
+    cls: "tb-fe-icon",
+    attr: { type: "button", "aria-label": "Change icon and color" },
+  });
   setIcon(iconTrigger, filter.icon || "star");
 
   const iconPicker = iconCell.createDiv({ cls: "icon-picker-wrapper" });
   const colorRow = iconPicker.createDiv({ cls: "icon-color-row" });
   const selectColor = (color: string) => {
-    currentFilter.color = color;
+    filter.color = color;
     iconCell.style.setProperty("--filter-icon-color", color);
     customColor.value = color;
   };
@@ -228,7 +268,7 @@ function renderIconPicker(row: HTMLTableRowElement, filter: ToolbarFilter, curre
 
     iconButton.onclick = (event) => {
       event.preventDefault();
-      currentFilter.icon = iconName;
+      filter.icon = iconName;
       clearEl(iconTrigger);
       setIcon(iconTrigger, iconName);
       iconPicker.classList.remove("visible");
@@ -239,7 +279,7 @@ function renderIconPicker(row: HTMLTableRowElement, filter: ToolbarFilter, curre
 
   iconTrigger.onclick = (event: MouseEvent) => {
     event.stopPropagation();
-    row.ownerDocument.querySelectorAll(".icon-picker-wrapper.visible").forEach((element) => {
+    card.ownerDocument.querySelectorAll(".icon-picker-wrapper.visible").forEach((element) => {
       if (element !== iconPicker) element.classList.remove("visible");
     });
     iconPicker.classList.toggle("visible");
@@ -267,72 +307,4 @@ function positionIconPicker(trigger: HTMLElement, picker: HTMLElement) {
   picker.style.setProperty("--icon-picker-top", `${top}px`);
   picker.style.setProperty("--icon-picker-width", `${pickerWidth}px`);
   picker.style.setProperty("--icon-picker-max-height", `${pickerHeight}px`);
-}
-
-function renderTitleInput(row: HTMLTableRowElement, filter: ToolbarFilter) {
-  const titleCell = row.createEl("td");
-  const titleInput = titleCell.createEl("input", { type: "text" });
-  addFieldLabel(titleCell, "Title", titleInput);
-  titleInput.value = filter.title || "";
-  titleInput.oninput = () => {
-    filter.title = titleInput.value;
-  };
-}
-
-function renderFilterInput(row: HTMLTableRowElement, filter: ToolbarFilter) {
-  const filterCell = row.createEl("td");
-  const filterInput = filterCell.createEl("input", { type: "text" });
-  addFieldLabel(filterCell, "Todoist filter", filterInput);
-  filterInput.value = typeof filter.filter === "string" ? filter.filter : JSON.stringify(filter.filter ?? {});
-}
-
-function renderDefaultToggle(
-  row: HTMLTableRowElement,
-  index: number,
-  filter: ToolbarFilter,
-  settings: TodoistBoardSettings,
-  rerender: () => void,
-) {
-  const defaultCell = row.createEl("td", { cls: "settings-default-cell" });
-  const defaultLabel = defaultCell.createEl("label", { cls: "settings-default-toggle" });
-  const defaultInput = defaultLabel.createEl("input", { type: "radio" });
-  defaultInput.name = "default-filter";
-  defaultInput.checked = !!filter.isDefault;
-  defaultInput.setAttribute("aria-label", `Use ${filter.title || "this filter"} as default`);
-  addFieldLabel(defaultCell, "Default", defaultInput);
-  defaultInput.onchange = () => {
-    settings.filters!.forEach((_, filterIndex) => {
-      settings.filters![filterIndex].isDefault = filterIndex === index;
-    });
-    rerender();
-  };
-}
-
-function renderDeleteButton(
-  row: HTMLTableRowElement,
-  index: number,
-  settings: TodoistBoardSettings,
-  rerender: () => void,
-) {
-  const deleteCell = row.createEl("td");
-  const deleteButton = deleteCell.createEl("button");
-  addFieldLabel(deleteCell, "Delete");
-  setIcon(deleteButton, "trash-2");
-  deleteButton.querySelector("svg")?.removeAttribute("fill");
-  deleteButton.className = "icon-button";
-  deleteButton.setAttribute("aria-label", "Delete filter");
-  deleteButton.onclick = () => {
-    settings.filters!.splice(index, 1);
-    rerender();
-  };
-}
-
-function readFilterInputs(modal: Modal, settings: TodoistBoardSettings) {
-  const filterRows = Array.from(modal.contentEl.querySelectorAll("tbody tr"));
-  filterRows.forEach((row, index) => {
-    const filterInput = row.querySelector("td:nth-child(4) input");
-    if (!filterInput) return;
-    const value = (filterInput as HTMLInputElement).value.trim();
-    settings.filters![index].filter = value;
-  });
 }
